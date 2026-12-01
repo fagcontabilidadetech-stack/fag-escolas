@@ -238,8 +238,8 @@ async function trocarPin(){
     try { await S.api.auth.setPin(a); m.close(); toast("PIN alterado"); } catch (e){ m.q("#er").textContent = e.message; } };
 }
 
-/* em atraso = tudo que não está pago (inclui Vacância e Sem verba); "A receber" só conta depois que o mês passou */
-const emAtraso = (m, mesAtual) => m.status !== "pago" && (m.status !== "a_receber" || m.competencia < mesAtual);
+/* em atraso = tudo que não está pago (inclui Vacância e Sem verba), só de meses que já passaram (o mês atual nunca conta) */
+const emAtraso = (m, mesAtual) => m.status !== "pago" && m.competencia < mesAtual;
 
 /* =============== PAINEL =============== */
 async function pgPainel(c){
@@ -461,11 +461,11 @@ async function fMens(fb, e, again){
   fb.innerHTML = (E ? `<p class="small muted" style="margin-top:0">Toque no mês para <b>dar baixa</b> ou alterar. Mês sem lançamento: toque em <b>+</b> para criar.</p>` : "") +
     (anos.map(a => { const doAno = ms.filter(m => m.competencia.startsWith(a));
       const pago = doAno.filter(m => m.status === "pago").reduce((s, m) => s + (+m.valor || 0), 0);
-      const aberto = doAno.filter(m => m.status !== "pago" && m.competencia <= hojeComp).reduce((s, m) => s + (+m.valor || 0), 0);
+      const aberto = doAno.filter(m => emAtraso(m, hojeComp)).reduce((s, m) => s + (+m.valor || 0), 0);
       return `<div class="card"><h3>${a}</h3><div class="mgrid">${MESES.map((mm, i) => { const comp = `${a}-${String(i + 1).padStart(2, "0")}-01`; const m = doAno.find(x => x.competencia === comp);
         if (m) return `<div class="mcel ${E ? "ed" : ""}" ${E ? `data-m="${m.id}" role="button" tabindex="0"` : ""}><div class="muted">${mm}</div>${chip(ST.mensalidade, m.status, { cls: "mini" })}<div>${m.valor != null ? Number(m.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : ""}</div>${m.status === "pago" && m.data ? `<div class="muted" style="font-size:10.5px">${fmtDate(m.data).slice(0, 5)}${m.forma ? " · " + esc(m.forma) : ""}</div>` : ""}</div>`;
         return `<div class="mcel"><div class="muted">${mm}</div>${E ? `<button class="btn sm ghost" data-novo="${comp}" title="Lançar ${mm}/${a}">+</button>` : "–"}</div>`; }).join("")}</div>
-        <div class="small muted" style="margin-top:8px">Pago no ano: <b>${brl(pago)}</b>${aberto ? ` · Em aberto até hoje: <b style="color:var(--bad)">${brl(aberto)}</b>` : ""}</div></div>`; }).join("") || `<div class="card muted">Sem mensalidades lançadas.</div>`);
+        <div class="small muted" style="margin-top:8px">Pago no ano: <b>${brl(pago)}</b>${aberto ? ` · Em atraso: <b style="color:var(--bad)">${brl(aberto)}</b>` : ""}</div></div>`; }).join("") || `<div class="card muted">Sem mensalidades lançadas.</div>`);
   await carregarTravasMod("mensalidades");
   $$("[data-m]", fb).forEach(el => { const abrir = () => editarMensalidade(ms.find(m => m.id === el.dataset.m), e, again); el.onclick = abrir; el.onkeydown = ev => { if (ev.key === "Enter") abrir(); }; });
   $$("[data-novo]", fb).forEach(el => el.onclick = () => editarMensalidade({ escola_id: e.id, competencia: el.dataset.novo, valor: e.honorario, status: "a_receber" }, e, again));

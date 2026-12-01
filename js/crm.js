@@ -532,6 +532,82 @@ async function fTarefas(fb, e, again){
   $$("[data-t]", fb).forEach(x => x.onclick = () => abrirTarefa(ts.find(t => t.id === x.dataset.t), again));
 }
 
+/* =============== HISTÓRICO DE ALTERAÇÕES (com desfazer) =============== */
+const ROTULO_CAMPO = { status: "Status", valor: "Valor", data: "Data da baixa", forma: "Forma", cartorio: "Cartório", ata: "ATA", esc: "Escaneamento", guia: "Guias",
+  obs: "Observação", responsaveis: "Responsável", competencia: "Competência", arquivos: "Arquivos", sig_login: "SIG – login", sig_senha_cripto: "SIG – senha", senha_web_cripto: "Senha Web" };
+function valorCampo(k, v){
+  if (k.endsWith("_cripto")) return v ? "•••• (preenchida)" : "(vazia)";
+  if (v === null || v === undefined || v === "") return "—";
+  if (k === "status") return ST.mensalidade[v]?.label || v;
+  if (k === "valor" || k === "cartorio") return brl(v);
+  if (k === "data") return fmtDate(v);
+  if (k === "competencia") return compLabel(v);
+  if (typeof v === "boolean") return v ? "✓ sim" : "não";
+  if (Array.isArray(v)) return v.length ? v.map(x => typeof x === "object" ? (x.nome || "arquivo") : x).join(", ") : "—";
+  return String(v);
+}
+function descreverHistorico(h){
+  const reg = h.depois || h.antes || {};
+  const ref = h.tabela === "mensalidades" ? `Mensalidade ${compLabel(reg.competencia)}` : "Acessos";
+  if (h.acao === "alterou" || (h.acao === "desfez" && h.campos.length))
+    return `${ref}: ` + h.campos.filter(k => ROTULO_CAMPO[k]).map(k => `<b>${ROTULO_CAMPO[k]}</b> ${esc(valorCampo(k, h.antes?.[k]))} → ${esc(valorCampo(k, h.depois?.[k]))}`).join(" · ");
+  if (h.acao === "criou") return h.tabela === "mensalidades" ? `Lançou ${ref.toLowerCase()} · ${esc(valorCampo("valor", reg.valor))} · ${esc(valorCampo("status", reg.status))}` : `Cadastrou acessos (login ${esc(reg.sig_login || "—")})`;
+  if (h.acao === "apagou") return h.tabela === "mensalidades" ? `Apagou ${ref.toLowerCase()} (${esc(valorCampo("valor", reg.valor))} · ${esc(valorCampo("status", reg.status))})` : "Apagou os acessos";
+  return `${ref}: desfeito`;
+}
+async function abrirHistorico(tabela, depois){
+  const titulo = tabela === "mensalidades" ? "Histórico das mensalidades" : "Histórico dos acessos SIG / Senha Web";
+  const md = modal(`<h2>${titulo}</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <input class="in" id="hBusca" placeholder="Buscar escola…" style="flex:1;min-width:160px">
+      <select class="in" id="hDias" style="width:auto"><option value="1">Hoje</option><option value="7" selected>Últimos 7 dias</option><option value="30">Últimos 30 dias</option><option value="90">Últimos 90 dias</option><option value="3650">Tudo</option></select>
+      <select class="in" id="hQuem" style="width:auto"><option value="">Todas as pessoas</option></select></div>
+    <div id="hLista" class="hist-lista"><div class="muted small">Carregando…</div></div>
+    <div style="margin-top:12px"><button class="btn sec" id="hFechar">Fechar</button></div>`, { wide: true });
+  md.q("#hFechar").onclick = () => { md.close(); if (md.mudou) depois?.(); };
+  let regs = [];
+  const carregar = async () => {
+    const desde = new Date(Date.now() - (+md.q("#hDias").value) * 864e5); if (md.q("#hDias").value === "1") desde.setHours(0, 0, 0, 0);
+    try { regs = await S.api.select("historico", { eq: { tabela }, gte: { quando: desde.toISOString() }, order: ["quando", "desc"] }); }
+    catch (e){ md.q("#hLista").innerHTML = `<div class="err">Não foi possível carregar: ${esc(e.message)}</div>`; return; }
+    const pessoas = [...new Set(regs.map(r => r.usuario_nome).filter(Boolean))].sort(), atual = md.q("#hQuem").value;
+    md.q("#hQuem").innerHTML = `<option value="">Todas as pessoas</option>` + pessoas.map(p => `<option ${p === atual ? "selected" : ""}>${esc(p)}</option>`).join("");
+    pintar();
+  };
+  const pintar = () => {
+    const b = normNome(md.q("#hBusca").value), q = md.q("#hQuem").value;
+    const lista = regs.filter(r => (!q || r.usuario_nome === q) && (!b || normNome(escNome(r.escola_id)).includes(b)));
+    let dia = "";
+    md.q("#hLista").innerHTML = lista.map(h => { const d = new Date(h.quando), dd = d.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+      const cab = dd !== dia ? `<div class="hist-dia">${(dia = dd)}</div>` : "";
+      const pode = isMaster() && !h.desfeito_em && h.acao !== "desfez";
+      const temSenha = h.tabela === "escolas_acessos" && (h.campos.some(k => k.endsWith("_cripto")) || h.acao !== "alterou");
+      return cab + `<div class="hist-it ${h.desfeito_em ? "desf" : ""}">
+        <div class="hist-h"><b>${esc(escNome(h.escola_id) || "—")}</b><span class="muted small">${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${esc(h.usuario_nome || "sistema")}</span>
+          ${h.acao === "desfez" ? `<span class="chip mini" style="background:#7c5cff">desfazer</span>` : ""}${h.desfeito_em ? `<span class="chip mini" style="background:#999">desfeito por ${esc(h.desfeito_por || "")}</span>` : ""}</div>
+        <div class="small">${descreverHistorico(h)}</div>
+        <div class="hist-acoes">${temSenha && (isMaster() || tem("acessos")) ? `<button class="btn sm sec" data-hs="${h.id}">👁 Ver senhas antes/depois</button>` : ""}
+          ${pode ? `<button class="btn sm sec" data-hd="${h.id}">↩ Desfazer</button>` : ""}</div><div class="hist-sen" id="hs${h.id}"></div></div>`; }).join("")
+      || `<div class="muted small" style="padding:12px">Nenhuma alteração registrada neste período.</div>`;
+    md.querySelectorAll("[data-hd]").forEach(bt => bt.onclick = async () => {
+      const h = regs.find(r => String(r.id) === bt.dataset.hd);
+      if (!confirm(`Desfazer esta alteração?\n\n${escNome(h.escola_id)}\n${descreverHistorico(h).replace(/<[^>]+>/g, "")}\n\nO registro volta a ficar como estava antes.`)) return;
+      bt.disabled = true;
+      try { await S.api.rpc("desfazer_historico", { p_id: h.id }); md.mudou = true; toast("Alteração desfeita"); await carregar(); }
+      catch (e){ toast("Não foi possível desfazer: " + e.message); bt.disabled = false; }
+    });
+    md.querySelectorAll("[data-hs]").forEach(bt => bt.onclick = async () => {
+      const box = md.q("#hs" + bt.dataset.hs);
+      try { const r = await S.api.rpc("ver_senhas_historico", { p_id: +bt.dataset.hs });
+        const lin = (l, o) => `<div><b>${l}:</b> SIG <code>${esc(o?.sig_senha ?? "(vazia)")}</code> · Web <code>${esc(o?.senha_web ?? "(vazia)")}</code></div>`;
+        box.innerHTML = lin("Antes", r.antes) + lin("Depois", r.depois) + `<div class="muted">Consulta registrada.</div>`; bt.remove();
+      } catch (e){ toast("Erro: " + e.message); }
+    });
+  };
+  md.q("#hDias").onchange = carregar; md.q("#hQuem").onchange = pintar; md.q("#hBusca").oninput = pintar;
+  carregar();
+}
+
 /* =============== GALERIA DO MONDAY → ARQUIVOS =============== */
 function copiarGaleriaMonday(){
   const md = modal(`<h2>Copiar arquivos da galeria do monday</h2>
@@ -701,7 +777,7 @@ async function pgMensalidades(c, ano){
   const pago = rows.filter(r => r.status === "pago").reduce((a, r) => a + (+r.valor || 0), 0), tot = rows.reduce((a, r) => a + (+r.valor || 0), 0);
   const hojeComp = today().slice(0, 7) + "-01";
   const atr = rows.filter(r => r.status === "em_atraso" || r.status === "cobrado" || (r.status === "a_receber" && r.competencia < hojeComp));
-  c.innerHTML = header("Mensalidades", `${anoSel("selAno", anos, ano)} ${E ? `<button class="btn" id="btGerar">Gerar mensalidades</button>` : ""}`) + `
+  c.innerHTML = header("Mensalidades", `${anoSel("selAno", anos, ano)} ${isMaster() ? `<button class="btn sec" id="btHist">🕑 Histórico</button>` : ""} ${E ? `<button class="btn" id="btGerar">Gerar mensalidades</button>` : ""}`) + `
     <div class="kpis"><div class="kpi"><div class="l">Previsto ${ano}</div><div class="v">${brl(tot)}</div><div class="s">${rows.length} lançamentos</div></div>
       <div class="kpi"><div class="l">Recebido</div><div class="v">${brl(pago)}</div><div class="s">${tot ? Math.round(pago / tot * 100) : 0}% do previsto</div></div>
       <div class="kpi"><div class="l">Em atraso</div><div class="v" style="color:var(--bad)">${brl(atr.reduce((a, r) => a + (+r.valor || 0), 0))}</div><div class="s">${atr.length} mensalidade(s)</div></div>
@@ -723,6 +799,7 @@ async function pgMensalidades(c, ano){
     onEdit: salvarMens,
   });
   if ($("#btGerar")) $("#btGerar").onclick = () => gerarMensalidades(ano, () => pgMensalidades(c, ano));
+  $("#btHist")?.addEventListener("click", () => abrirHistorico("mensalidades", () => pgMensalidades(c, ano)));
 }
 function gerarMensalidades(anoAtual, done){
   const md = modal(`<h2>Gerar mensalidades</h2><p class="small muted">Cria os 12 meses de cada escola ativa. Mensalidades que já existem não são alteradas.</p>
@@ -972,11 +1049,15 @@ async function pgConfig(c){
       <button class="btn sec" id="btGal">Copiar arquivos da galeria</button></div>
     <div class="card"><h2>Cópia de segurança</h2><p class="small muted">Baixa uma planilha com todos os dados do CRM (escolas, contratos, mensalidades, prestações, contábil, ATA, tarefas e lista de arquivos). As senhas SIG / Web <b>não</b> vão na cópia: ficam só no banco, criptografadas. Guarde o arquivo em local protegido da FAG.</p>
       <button class="btn" id="btBkp">⬇ Baixar cópia de segurança</button></div>
+    <div class="card"><h2>Histórico de alterações</h2><p class="small muted" style="margin-top:0">Tudo o que muda nas mensalidades e nos acessos SIG / Senha Web fica registrado: quem mudou, quando, o que era antes e o que ficou. O gestor geral pode <b>desfazer</b> qualquer alteração. Senhas apagadas ou trocadas podem ser vistas aqui para recadastrar.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" id="btHistAcc">🔐 Histórico dos acessos SIG / Web</button><button class="btn sec" id="btHistMens">💲 Histórico das mensalidades</button></div></div>
     <div class="card"><h2>Registro de acessos sensíveis</h2><ul class="list">${aud.slice(0, 50).map(a => `<li><span>${esc(pn[a.quem] || "?")} · ${esc(a.acao)} ${a.registro && S.esc[a.registro] ? "· " + esc(S.esc[a.registro].nome) : ""}</span><span class="small muted">${fmtDate(a.quando)}</span></li>`).join("") || "<li class='muted'>Nada registrado.</li>"}</ul></div>`;
   $("#svCfg").onclick = async () => { const v = { ano: +$("#cAno").value, valorGuia: r2(+$("#cGuia").value), vigencia: $("#cVig").value.trim(), aberto: $("#cAb").value === "1" };
     await S.api.upsert("config", [{ chave: "campanha", valor: v }], "chave"); S.cfg = v; toast("Configuração salva"); };
   $("#btMon").onclick = () => abrirImportador(S, async () => { setEscolas(await S.api.select("escolas", { order: ["nome"] })); });
   $("#btGal").onclick = copiarGaleriaMonday;
+  $("#btHistAcc").onclick = () => abrirHistorico("escolas_acessos");
+  $("#btHistMens").onclick = () => abrirHistorico("mensalidades");
   $("#btBkp").onclick = async () => {
     const b = $("#btBkp"); b.disabled = true; b.textContent = "Gerando…";
     try {

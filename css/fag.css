@@ -181,3 +181,12 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .pess{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line,#ece4cf);background:#fff;border-radius:999px;padding:6px 12px;font-size:13.5px;cursor:pointer;user-select:none}
 .pess input{accent-color:var(--blue,#3560b5);margin:0}
 .pess.on{background:#e8effb;border-color:#9fb6e3;color:#1f2f5c;font-weight:600}
+
+/* histórico de alterações */
+.hist-lista{max-height:min(560px,62vh);overflow:auto;display:flex;flex-direction:column;gap:6px}
+.hist-dia{font:700 12px var(--ft,inherit);text-transform:capitalize;color:var(--muted,#6b7488);margin:8px 0 2px}
+.hist-it{border:1px solid var(--line,#ece4cf);border-radius:10px;padding:9px 12px;background:#fff}
+.hist-it.desf{opacity:.6}
+.hist-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:3px}
+.hist-acoes{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.hist-acoes:empty{display:none}
+.hist-sen{font-size:13px;margin-top:6px}.hist-sen code{background:#f4f0e3;padding:1px 6px;border-radius:5px;user-select:all}

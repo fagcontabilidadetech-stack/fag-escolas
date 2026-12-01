@@ -882,9 +882,15 @@ async function abrirTarefa(t, done){
     <div class="field"><label class="f">Descrição</label><textarea class="in" id="td" rows="3">${esc(t.descricao || "")}</textarea></div>
     <div class="grid2"><div class="field"><label class="f">Escola</label><select class="in" id="te"><option value="">FAG / geral</option>${S.escolas.map(e => `<option value="${e.id}" ${e.id === t.escola_id ? "selected" : ""}>${esc(e.nome)}</option>`).join("")}</select></div>
       <div class="field"><label class="f">Verba</label><input class="in" id="tv" list="verbas" value="${esc(t.verba || "")}"><datalist id="verbas">${VERBAS.map(v => `<option>${v}</option>`).join("")}</datalist></div></div>
-    <div class="grid3"><div class="field"><label class="f">Status</label><select class="in" id="ts">${Object.entries(ST.tarefa).map(([k, d]) => `<option value="${k}" ${k === t.status ? "selected" : ""}>${d.label}</option>`).join("")}</select></div>
+    <div class="grid2"><div class="field"><label class="f">Status</label><select class="in" id="ts">${Object.entries(ST.tarefa).map(([k, d]) => `<option value="${k}" ${k === t.status ? "selected" : ""}>${d.label}</option>`).join("")}</select></div>
       <div class="field"><label class="f">Prazo</label><input class="in" id="tp" type="date" value="${t.prazo || ""}"></div>
-      <div class="field"><label class="f">Responsáveis</label><select class="in" id="tr" multiple size="3">${[...new Set([...S.team, ...(t.responsaveis || [])])].map(n => `<option ${(t.responsaveis || []).includes(n) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div></div>
+</div>
+    ${(() => { const sel = new Set(t.responsaveis || []); const equipe = [...new Set((S.perfis || []).filter(p => p.ativo && p.nome).map(p => p.nome))].sort();
+      const outros = [...new Set([...S.team, ...sel])].filter(n => n && !equipe.includes(n)).sort();
+      const pill = n => `<label class="pess ${sel.has(n) ? "on" : ""}"><input type="checkbox" value="${esc(n)}" ${sel.has(n) ? "checked" : ""}>${esc(n)}</label>`;
+      return `<div class="field"><label class="f">Responsáveis <span class="muted small">(marque uma ou mais pessoas — todas recebem o aviso)</span></label>
+        <div class="pessoas" id="tr">${equipe.map(pill).join("")}${outros.filter(n => sel.has(n)).map(pill).join("")}</div>
+        ${outros.some(n => !sel.has(n)) ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Outros nomes (vindos do monday)</summary><div class="pessoas" style="margin-top:6px">${outros.filter(n => !sel.has(n)).map(pill).join("")}</div></details>` : ""}</div>`; })()}
     <label style="display:flex;gap:8px;font-size:14px;margin-bottom:10px"><input type="checkbox" id="tvis" ${t.visivel_escola ? "checked" : ""}> Mostrar no portal da escola (vira pendência / conversa com a escola)</label>
     ${(t.arquivos || []).length ? `<div class="small" style="margin-bottom:8px">${t.arquivos.map(a => `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener" data-path="${esc(a.path || "")}">📎 ${esc(a.nome)}</a>`).join(" · ")}</div>` : ""}
     ${!nova ? `<div class="field"><label class="f">Anexar arquivo</label><input type="file" id="tf"></div>` : ""}
@@ -893,10 +899,11 @@ async function abrirTarefa(t, done){
       <div class="thread">${coms.map(k => `<div class="msg ${k.autor_tipo}"><div class="h">${esc(k.autor_nome || (k.autor_tipo === "escola" ? "Escola" : "FAG"))} · ${fmtDate(k.criado_em)}</div>${esc(k.texto)}</div>`).join("") || "<span class='muted small'>Sem mensagens.</span>"}</div>
       ${edita("tarefas") ? `<div style="display:flex;gap:6px"><input class="in" id="cm" placeholder="Escreva uma mensagem…"><button class="btn sm" id="cmOk">Enviar</button></div>` : ""}` : ""}`, { wide: true });
   md.q("#cx").onclick = md.close;
+  md.querySelectorAll(".pessoas input").forEach(c => c.onchange = () => c.closest(".pess").classList.toggle("on", c.checked));
   md.querySelectorAll("[data-path]").forEach(a => { if (a.dataset.path) a.onclick = async ev => { ev.preventDefault(); window.open(await S.api.files.url(a.dataset.path), "_blank"); }; });
   if (md.q("#ok")) md.q("#ok").onclick = async () => {
     const d = { titulo: md.q("#tt").value.trim(), descricao: md.q("#td").value.trim() || null, escola_id: md.q("#te").value || null, verba: md.q("#tv").value.trim() || null,
-      status: md.q("#ts").value, prazo: md.q("#tp").value || null, responsaveis: [...md.q("#tr").selectedOptions].map(o => o.value), visivel_escola: md.q("#tvis").checked && !!md.q("#te").value };
+      status: md.q("#ts").value, prazo: md.q("#tp").value || null, responsaveis: [...md.querySelectorAll(".pessoas input:checked")].map(o => o.value), visivel_escola: md.q("#tvis").checked && !!md.q("#te").value };
     if (d.titulo.length < 3) return md.q("#er").textContent = "Informe o título.";
     if (d.status === "concluida" && t.status !== "concluida") d.concluido_em = new Date().toISOString();
     try {

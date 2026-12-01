@@ -175,3 +175,9 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .nt-av-l{font-size:13px;display:flex;flex-direction:column;gap:3px}
 @keyframes ntEntra{from{transform:translateY(20px);opacity:0}to{transform:none;opacity:1}}
 @media (max-width:760px){.sino{width:38px;height:38px;font-size:17px}}
+
+/* escolha de responsáveis (várias pessoas) */
+.pessoas{display:flex;flex-wrap:wrap;gap:6px}
+.pess{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line,#ece4cf);background:#fff;border-radius:999px;padding:6px 12px;font-size:13.5px;cursor:pointer;user-select:none}
+.pess input{accent-color:var(--blue,#3560b5);margin:0}
+.pess.on{background:#e8effb;border-color:#9fb6e3;color:#1f2f5c;font-weight:600}

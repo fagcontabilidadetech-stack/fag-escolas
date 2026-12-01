@@ -811,8 +811,8 @@ function analisarProposta(r, calc, done){
     ${r.obs_escola ? `<div class="notice info small"><b>Observação da escola:</b> ${esc(r.obs_escola)}</div>` : ""}
     <div class="small muted">Enviada em ${fmtDate(r.enviada_em)} por ${esc(r.enviada_por || "escola")}${r.decidido_em ? ` · decisão em ${fmtDate(r.decidido_em)} por ${esc(r.decidido_por || "")}` : ""}</div>
     ${m && r.proposta_status !== "aprovada" ? `<div class="field" style="margin-top:12px"><label class="f">Mensagem para a escola (obrigatória para ajuste ou recusa)</label><textarea class="in" id="ob" rows="2">${esc(r.obs_fag || "")}</textarea></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ok" data-d="aprovada">Aprovar</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button><span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`
-      : `<div style="display:flex;gap:8px;margin-top:12px">${m && r.proposta_status === "aprovada" ? `<button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}<span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`}`);
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ok" data-d="aprovada">Aprovar</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button><button class="btn sec" id="zerar" title="Apaga o que a escola preencheu e a decisão; a escola volta a poder enviar do zero">↺ Voltar p/ Não respondeu</button><span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`
+      : `<div style="display:flex;gap:8px;margin-top:12px">${m && r.proposta_status === "aprovada" ? `<button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}${m ? `<button class="btn sec" id="zerar" title="Apaga o que a escola preencheu e a decisão; a escola volta a poder enviar do zero">↺ Voltar p/ Não respondeu</button>` : ""}<span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`}`);
   md.q("#cx").onclick = md.close;
   const rgIn = md.q("#rgResp"); if (rgIn){ rgIn.oninput = () => rgIn.value = fmtRgDigitando(rgIn.value); rgIn.onblur = () => rgIn.value = fmtRg(rgIn.value); }
   md.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
@@ -827,6 +827,15 @@ function analisarProposta(r, calc, done){
     done(); });
   md.q("#gerCtr")?.addEventListener("click", async () => { md.close(); await gerarContratoEscola(r).catch(err => toast("Erro ao gerar: " + err.message)); done(); });
   md.querySelectorAll("[data-cpath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.cpath), "_blank"));
+  md.q("#zerar")?.addEventListener("click", async () => {
+    if (!confirm("Voltar esta escola para \"Não respondeu\"?\n\nApaga o que a escola preencheu (pacotes, responsável, CPF, RG) e a decisão da FAG. A escola poderá enviar a proposta de novo pelo portal.")) return;
+    try {
+      await S.api.update("contratos", { id: r.id }, { proposta_status: "pendente", status: "elaboracao", pacotes: null, ata: false, scan: false, guia: false,
+        resp_nome: null, resp_cpf: null, resp_rg: null, resp_cargo: null, resp_email: null, resp_tel: null, obs_escola: null, obs_fag: null,
+        enviada_em: null, enviada_por: null, decidido_em: null, decidido_por: null, valores: null });
+      toast("Proposta zerada: voltou para Não respondeu."); md.close(); done();
+    } catch (er){ toast("Não foi possível: " + (er.message || er)); }
+  });
   md.q("#reab")?.addEventListener("click", async () => { await S.api.update("contratos", { id: r.id }, { proposta_status: "enviada" }); md.close(); done(); });
 }
 async function xlsx(){ return window._X ||= await import("https://cdn.sheetjs.com/xlsx-0.20.2/package/xlsx.mjs"); }

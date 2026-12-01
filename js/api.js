@@ -140,7 +140,7 @@ function demoApi(){
       const tarefas = T("tarefas").filter(t => t.escola_id === e.id);
       return structuredClone({
         escola: { nome: e.nome, cnpj: e.cnpj, grupo: e.grupo }, campanha: cfg,
-        proposta: c ? { mensalidade: c.honorario, status: c.proposta_status, ata: c.ata, scan: c.scan, guia: c.guia, respNome: c.resp_nome, respCpf: c.resp_cpf,
+        proposta: c ? { mensalidade: c.honorario, status: c.proposta_status, ata: c.ata, scan: c.scan, guia: c.guia, respNome: c.resp_nome, respCpf: c.resp_cpf, respRg: c.resp_rg,
           respCargo: c.resp_cargo, email: c.resp_email, telefone: c.resp_tel, obsEscola: c.obs_escola, obsFag: c.obs_fag, enviadaEm: c.enviada_em } : null,
         mensalidades: T("mensalidades").filter(m => m.escola_id === e.id && ["a_receber","em_atraso","cobrado"].includes(m.status) && m.competencia <= mes)
           .sort((x, y) => x.competencia.localeCompare(y.competencia)).map(m => ({ competencia: m.competencia, valor: m.valor, status: m.status })),
@@ -152,7 +152,7 @@ function demoApi(){
     }
     if (fn === "portal_enviar_proposta"){
       if (!c) throw new Error("SEM_PROPOSTA"); if (!["pendente","enviada","ajuste"].includes(c.proposta_status)) throw new Error("PROPOSTA_FECHADA");
-      const p = a.p; Object.assign(c, { ata: !!p.ata, scan: e.grupo === "B" ? !!p.scan : false, guia: !!p.guia, resp_nome: p.respNome, resp_cpf: p.respCpf, resp_cargo: p.respCargo,
+      const p = a.p; Object.assign(c, { ata: !!p.ata, scan: e.grupo === "B" ? !!p.scan : false, guia: !!p.guia, resp_nome: p.respNome, resp_cpf: p.respCpf, resp_rg: p.respRg, resp_cargo: p.respCargo,
         resp_email: p.email, resp_tel: p.telefone, obs_escola: p.obsEscola, proposta_status: "enviada", enviada_em: now(), enviada_por: p.enviadaPor || "escola" });
       save(); return { ok: true };
     }

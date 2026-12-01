@@ -9,7 +9,7 @@ const SERV = {
   guia: { nome: "Recálculo de guias e TFE não pagas pela APM", desc: "Valor fixo mensal", grupos: ["A","B"] },
 };
 const ERROS = { CHAVE_INVALIDA: "Chave não encontrada. Confira se digitou corretamente.", PRAZO_ENCERRADO: "O prazo para envio está encerrado. Fale com a FAG.",
-  PROPOSTA_FECHADA: "Esta proposta já foi analisada pela FAG.", CPF_INVALIDO: "CPF inválido.", LIMITE_DIARIO: "Limite de solicitações do dia atingido.", SEM_PROPOSTA: "Ainda não há proposta para a sua escola.",
+  PROPOSTA_FECHADA: "Esta proposta já foi analisada pela FAG.", CPF_INVALIDO: "CPF inválido.", RG_INVALIDO: "Informe o RG do responsável.", LIMITE_DIARIO: "Limite de solicitações do dia atingido.", SEM_PROPOSTA: "Ainda não há proposta para a sua escola.",
   MUITAS_TENTATIVAS: "Muitas tentativas com chave errada. Por segurança, aguarde 15 minutos e tente de novo." };
 const msgErro = e => { const k = Object.keys(ERROS).find(x => String(e.message).includes(x)); return k ? ERROS[k] : "Não foi possível concluir agora. Tente novamente em instantes."; };
 
@@ -83,9 +83,11 @@ function tRenovacao(el){
     <div class="card"><h2>Responsável pela APM</h2>
       <div class="grid2"><div class="field"><label class="f">Nome completo *</label><input class="in" id="fNome" maxlength="110" value="${esc(p.respNome || "")}"></div>
         <div class="field"><label class="f">CPF *</label><input class="in" id="fCpf" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" value="${esc(p.respCpf || "")}"></div></div>
-      <div class="grid2"><div class="field"><label class="f">Cargo na APM</label><input class="in" id="fCargo" maxlength="60" placeholder="Ex.: Presidente da Diretoria Executiva" value="${esc(p.respCargo || "")}"></div>
-        <div class="field"><label class="f">Telefone / WhatsApp *</label><input class="in" id="fTel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(p.telefone || "")}"></div></div>
-      <div class="field"><label class="f">E-mail *</label><input class="in" id="fEmail" type="email" maxlength="120" value="${esc(p.email || "")}"></div>
+      <div class="grid2"><div class="field"><label class="f">RG *</label><input class="in" id="fRg" maxlength="20" placeholder="00.000.000-0" value="${esc(p.respRg || "")}"></div>
+        <div class="field"><label class="f">Cargo na APM</label><input class="in" id="fCargo" maxlength="60" placeholder="Ex.: Presidente da Diretoria Executiva" value="${esc(p.respCargo || "")}"></div>
+</div>
+      <div class="grid2"><div class="field"><label class="f">Telefone / WhatsApp *</label><input class="in" id="fTel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(p.telefone || "")}"></div>
+        <div class="field"><label class="f">E-mail *</label><input class="in" id="fEmail" type="email" maxlength="120" value="${esc(p.email || "")}"></div></div>
       <div class="field"><label class="f">Observações (opcional)</label><textarea class="in" id="fObs" rows="2" maxlength="500">${esc(p.obsEscola || "")}</textarea></div>
       ${locked ? "" : `<label class="check"><input type="checkbox" id="fAceite"><span>Declaro que sou responsável pela APM e concordo com os valores acima para o contrato de ${cfg.ano}. Sei que a proposta ainda passa pela aprovação da FAG.</span></label>
       <button class="btn big ok" id="btEnviar">${st === "pendente" ? "Enviar proposta" : "Reenviar proposta"}</button>`}
@@ -97,18 +99,18 @@ function tRenovacao(el){
   $("#btEnviar")?.addEventListener("click", enviar);
 }
 let _form = null;
-function savedForm(){ _form = Object.fromEntries(["fNome","fCpf","fCargo","fTel","fEmail","fObs"].map(id => [id, $("#" + id)?.value])); _form.ac = $("#fAceite")?.checked; }
+function savedForm(){ _form = Object.fromEntries(["fNome","fCpf","fRg","fCargo","fTel","fEmail","fObs"].map(id => [id, $("#" + id)?.value])); _form.ac = $("#fAceite")?.checked; }
 function restoreForm(){ if (!_form) return; for (const [id, v] of Object.entries(_form)) if (id !== "ac" && $("#" + id)) $("#" + id).value = v; if ($("#fAceite")) $("#fAceite").checked = _form.ac; _form = null; }
 async function enviar(){
-  const f = { nome: $("#fNome").value.trim(), cpf: $("#fCpf").value, cargo: $("#fCargo").value.trim(), tel: $("#fTel").value.trim(), email: $("#fEmail").value.trim(), obs: $("#fObs").value.trim() };
+  const f = { nome: $("#fNome").value.trim(), cpf: $("#fCpf").value, rg: $("#fRg").value.trim(), cargo: $("#fCargo").value.trim(), tel: $("#fTel").value.trim(), email: $("#fEmail").value.trim(), obs: $("#fObs").value.trim() };
   const errs = [];
   if (f.nome.length < 5 || !f.nome.includes(" ")) errs.push("Informe o nome completo do responsável.");
-  if (!cpfOk(f.cpf)) errs.push("CPF inválido."); if (onlyDig(f.tel).length < 10) errs.push("Informe um telefone com DDD.");
+  if (!cpfOk(f.cpf)) errs.push("CPF inválido."); if (f.rg.replace(/[^0-9A-Za-z]/g, "").length < 5) errs.push("Informe o RG do responsável."); if (onlyDig(f.tel).length < 10) errs.push("Informe um telefone com DDD.");
   if (!emailOk(f.email)) errs.push("E-mail inválido."); if (!$("#fAceite").checked) errs.push("Marque a declaração de concordância.");
   $("#fErr").innerHTML = errs.join("<br>"); if (errs.length) return;
   $("#btEnviar").disabled = true;
   try {
-    await P.api.rpc("portal_enviar_proposta", { p_chave: P.key, p: { ata: P.sel.ata, scan: P.sel.scan, guia: P.sel.guia, respNome: f.nome, respCpf: fmtCpf(f.cpf), respCargo: f.cargo,
+    await P.api.rpc("portal_enviar_proposta", { p_chave: P.key, p: { ata: P.sel.ata, scan: P.sel.scan, guia: P.sel.guia, respNome: f.nome, respCpf: fmtCpf(f.cpf), respRg: f.rg, respCargo: f.cargo,
       telefone: f.tel, email: f.email, obsEscola: f.obs, aceite: true, enviadaPor: P.staff ? "FAG: " + P.staff.nome : "escola" } });
     await carregar(); scrollTo({ top: 0, behavior: "smooth" }); toast("Proposta enviada!");
   } catch (e){ $("#fErr").textContent = msgErro(e); $("#btEnviar").disabled = false; }

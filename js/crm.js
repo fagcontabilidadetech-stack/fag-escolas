@@ -441,7 +441,8 @@ async function fContratos(fb, e, again){
     <div class="small">Mensalidade base: <b>${brl(x.honorario)}</b>${x.pacotes ? ` · Pacote: <b>${brl(x.pacotes)}</b> · Total: <b>${brl(r2(+x.honorario + +x.pacotes))}</b>` : ""}
     ${priv[x.id]?.honorario_ant ? ` · <span class="muted">Ano anterior: ${brl(priv[x.id].honorario_ant)}</span>` : ""}</div>
     ${x.resp_nome ? `<div class="small muted">Responsável: ${esc(x.resp_nome)} · CPF ${esc(x.resp_cpf || "")} · ${esc(x.resp_email || "")} · ${esc(x.resp_tel || "")}</div>` : ""}
-    ${(x.arquivos || []).length ? `<div class="small" style="margin-top:6px">${x.arquivos.map(a => `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener">📎 ${esc(a.nome)}</a>`).join(" · ")}</div>` : ""}</div>`).join("") || `<div class="card muted">Nenhum contrato.</div>`);
+    ${(x.arquivos || []).length ? `<div class="small" style="margin-top:6px">${x.arquivos.map(a => a.path ? `<a href="#" data-cpath="${esc(a.path)}">📎 ${esc(a.nome)}</a>` : `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener">📎 ${esc(a.nome)}</a>`).join(" · ")}</div>` : ""}</div>`).join("") || `<div class="card muted">Nenhum contrato.</div>`);
+  $$("[data-cpath]", fb).forEach(a => a.onclick = async ev => { ev.preventDefault(); window.open(await S.api.files.url(a.dataset.cpath), "_blank"); });
   if (E) $$("[data-cst]", fb).forEach(el => el.onclick = () => escolherStatus(el, ST.contrato, async v => {
     await S.api.update("contratos", { id: el.dataset.cst }, { status: v }); audit("status_contrato", "contratos", el.dataset.cst, { status: v }); toast("Contrato atualizado"); again(); }));
 }
@@ -533,6 +534,59 @@ async function fTarefas(fb, e, again){
       <div class="small muted">${t.origem === "escola" ? "📩 Solicitação da escola · " : ""}${esc((t.responsaveis || []).join(", "))} ${t.prazo ? "· prazo " + fmtDate(t.prazo) : ""} ${t.visivel_escola ? "· visível no portal" : ""}</div></div>`).join("") || `<div class="card muted">Nenhuma tarefa.</div>`);
   fb.querySelector("#nt")?.addEventListener("click", () => abrirTarefa({ escola_id: e.id }, again));
   $$("[data-t]", fb).forEach(x => x.onclick = () => abrirTarefa(ts.find(t => t.id === x.dataset.t), again));
+}
+
+/* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
+const ctrMod = () => import("./contrato.js");
+async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
+async function bufModelo(){
+  const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");
+  const r = await fetch(await S.api.files.url(info.path)); if (!r.ok) throw new Error("não foi possível baixar o modelo");
+  return r.arrayBuffer();
+}
+const baixarBlob = (blob, nome) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nome; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); };
+async function gerarContratoEscola(c){
+  const e = S.esc[c.escola_id]; if (!e) throw new Error("escola não encontrada");
+  toast("Gerando o contrato…");
+  const { gerarContrato, faltando } = await ctrMod();
+  const g = await gerarContrato(await bufModelo(), c, e, S.cfg);
+  const falta = faltando(g.dados);
+  const ts = Date.now(), arqs = [];
+  for (const [blob, ext, tipo] of [[g.pdf, "pdf", "application/pdf"], [g.docx, "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]]){
+    const nome = `${g.base}.${ext}`, path = `${c.escola_id}/contrato_${c.ano}_${ts}.${ext}`;
+    await S.api.files.upload(path, new File([blob], nome, { type: tipo }));
+    await S.api.insert("escola_arquivos", { escola_id: c.escola_id, categoria: "Contrato", ano: c.ano, descricao: `Contrato ${c.ano} gerado na aprovação da proposta (${ext.toUpperCase()})`, nome, path, tipo, tamanho: blob.size, enviado_por: S.me.nome }).catch(() => {});
+    arqs.push({ nome, path });
+  }
+  await S.api.update("contratos", { id: c.id }, { arquivos: [...(c.arquivos || []).filter(a => !a.path), ...arqs] });
+  audit("gerar_contrato", "contratos", c.id, { arquivos: arqs.map(a => a.nome) });
+  baixarBlob(g.pdf, `${g.base}.pdf`);
+  toast(falta.length ? `Contrato gerado, mas sem: ${falta.map(k => ({ NOME_DOS_RESPONSAVEL: "nome do responsável", NUMERO_RG: "RG", NUMERO_CPF: "CPF", CNPJ: "CNPJ" })[k]).join(", ")}` : "Contrato gerado e salvo nos Arquivos da escola");
+}
+async function ligarModeloContrato(){
+  const pinta = async () => { const i = await infoModelo(); const el = $("#modeloInfo"); if (!el) return;
+    el.innerHTML = i?.path ? `✅ Modelo em uso: <b>${esc(i.nome)}</b> · enviado em ${fmtDate(i.enviado_em)} por ${esc(i.enviado_por || "")}` : `⚠️ Nenhum modelo enviado ainda.`; };
+  pinta();
+  $("#modeloUp").onchange = async ev => {
+    const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+    if (!/\.docx$/i.test(f.name)) return toast("Envie um arquivo Word (.docx).");
+    try {
+      const path = `modelos/contrato_apm_${Date.now()}.docx`;
+      await S.api.files.upload(path, f);
+      await S.api.upsert("config", [{ chave: "modelo_contrato", valor: { path, nome: f.name, enviado_em: new Date().toISOString(), enviado_por: S.me.nome } }], "chave");
+      audit("modelo_contrato", "config", null, { nome: f.name }); toast("Modelo do contrato salvo"); pinta();
+    } catch (e){ toast("Erro ao enviar: " + e.message); }
+  };
+  $("#modeloDown").onclick = async () => { const i = await infoModelo(); if (!i?.path) return toast("Nenhum modelo enviado ainda."); window.open(await S.api.files.url(i.path, i.nome), "_blank"); };
+  $("#modeloTeste").onclick = async () => {
+    const b = $("#modeloTeste"); b.disabled = true; b.textContent = "Gerando…";
+    try { const { gerarContrato } = await ctrMod();
+      const g = await gerarContrato(await bufModelo(), { ano: S.cfg.ano, honorario: 435, pacotes: 78.5, resp_nome: "Maria Aparecida da Silva", resp_rg: "12.345.678-9", resp_cpf: "123.456.789-09" },
+        { nome: "EMEF ESCOLA EXEMPLO (TESTE)", cnpj: "00.000.000/0001-00" }, S.cfg);
+      baixarBlob(g.pdf, "Contrato EXEMPLO.pdf"); baixarBlob(g.docx, "Contrato EXEMPLO.docx"); toast("Exemplo gerado (PDF e Word)");
+    } catch (e){ toast("Erro: " + e.message); }
+    b.disabled = false; b.textContent = "🧪 Gerar exemplo (dados fictícios)";
+  };
 }
 
 /* =============== HISTÓRICO DE ALTERAÇÕES (com desfazer) =============== */
@@ -751,7 +805,9 @@ function analisarProposta(r, calc, done){
   const md = modal(`<div style="display:flex;justify-content:space-between;gap:10px"><h2>${esc(e.nome)}</h2>${chip(ST.proposta, r.proposta_status)}</div>
     ${m && r._ant ? `<div class="notice info small">Ano anterior ${brl(r._ant)} → base ${brl(r.honorario)} (${((r.honorario / r._ant - 1) * 100).toFixed(1).replace(".", ",")}%) · total com pacote ${brl(v.total)} (${((v.total / r._ant - 1) * 100).toFixed(1).replace(".", ",")}%)</div>` : ""}
     <table class="list" style="width:100%">${linhas.map(([l, x]) => `<tr><td style="padding:6px 0">${l}</td><td style="text-align:right"><b>${brl(x)}</b></td></tr>`).join("")}<tr><td style="padding:8px 0;font-size:16px"><b>Total</b></td><td style="text-align:right;font-size:18px"><b>${brl(v.total)}</b></td></tr></table>
-    <div class="small"><b>${esc(r.resp_nome || "")}</b> · CPF ${esc(r.resp_cpf || "")} ${r.resp_cargo ? "· " + esc(r.resp_cargo) : ""}<br>${esc(r.resp_tel || "")} · ${esc(r.resp_email || "")}</div>
+    <div class="small"><b>${esc(r.resp_nome || "")}</b> · CPF ${esc(r.resp_cpf || "")} · RG ${esc(r.resp_rg || "—")} ${r.resp_cargo ? "· " + esc(r.resp_cargo) : ""}<br>${esc(r.resp_tel || "")} · ${esc(r.resp_email || "")}</div>
+    ${m && r.proposta_status !== "aprovada" && !r.resp_rg ? `<div class="field" style="margin-top:10px"><label class="f">RG do responsável (vai no contrato) — a escola não informou</label><input class="in" id="rgResp" maxlength="20" placeholder="00.000.000-0"></div>` : ""}
+    ${r.proposta_status === "aprovada" && m ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sec sm" id="gerCtr">📄 Gerar contrato (PDF e Word)</button>${(r.arquivos || []).filter(a => a.path).map(a => `<button class="btn sec sm" data-cpath="${esc(a.path)}">⬇ ${esc(a.nome)}</button>`).join("")}</div>` : ""}
     ${r.obs_escola ? `<div class="notice info small"><b>Observação da escola:</b> ${esc(r.obs_escola)}</div>` : ""}
     <div class="small muted">Enviada em ${fmtDate(r.enviada_em)} por ${esc(r.enviada_por || "escola")}${r.decidido_em ? ` · decisão em ${fmtDate(r.decidido_em)} por ${esc(r.decidido_por || "")}` : ""}</div>
     ${m && r.proposta_status !== "aprovada" ? `<div class="field" style="margin-top:12px"><label class="f">Mensagem para a escola (obrigatória para ajuste ou recusa)</label><textarea class="in" id="ob" rows="2">${esc(r.obs_fag || "")}</textarea></div>
@@ -763,7 +819,13 @@ function analisarProposta(r, calc, done){
     const patch = { proposta_status: st, obs_fag: ob, decidido_em: new Date().toISOString(), decidido_por: S.me.nome };
     if (st === "aprovada") Object.assign(patch, { pacotes: v.ad, status: r.status === "elaboracao" ? "aceito" : r.status, valores: { base: +r.honorario, adicional: v.ad, total: v.total, ata: r.ata, scan: e.grupo === "B" && r.scan, guia: r.guia, vigencia: S.cfg.vigencia } });
     if (st === "recusada") patch.status = "recusado";
-    await S.api.update("contratos", { id: r.id }, patch); audit("proposta_" + st, "contratos", r.id); md.close(); toast("Proposta " + ST.proposta[st].label.toLowerCase()); done(); });
+    const rgNovo = md.q("#rgResp")?.value.trim(); if (rgNovo) patch.resp_rg = rgNovo;
+    if (st === "aprovada" && !(r.resp_rg || rgNovo) && !confirm("O RG do responsável não foi informado e vai ficar em branco no contrato. Aprovar mesmo assim?")) return;
+    await S.api.update("contratos", { id: r.id }, patch); audit("proposta_" + st, "contratos", r.id); md.close(); toast("Proposta " + ST.proposta[st].label.toLowerCase());
+    if (st === "aprovada") await gerarContratoEscola({ ...r, ...patch }).catch(err => toast("Proposta aprovada, mas o contrato não foi gerado: " + err.message));
+    done(); });
+  md.q("#gerCtr")?.addEventListener("click", async () => { md.close(); await gerarContratoEscola(r).catch(err => toast("Erro ao gerar: " + err.message)); done(); });
+  md.querySelectorAll("[data-cpath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.cpath), "_blank"));
   md.q("#reab")?.addEventListener("click", async () => { await S.api.update("contratos", { id: r.id }, { proposta_status: "enviada" }); md.close(); done(); });
 }
 async function xlsx(){ return window._X ||= await import("https://cdn.sheetjs.com/xlsx-0.20.2/package/xlsx.mjs"); }
@@ -1052,6 +1114,10 @@ async function pgConfig(c){
       <button class="btn sec" id="btGal">Copiar arquivos da galeria</button></div>
     <div class="card"><h2>Cópia de segurança</h2><p class="small muted">Baixa uma planilha com todos os dados do CRM (escolas, contratos, mensalidades, prestações, contábil, ATA, tarefas e lista de arquivos). As senhas SIG / Web <b>não</b> vão na cópia: ficam só no banco, criptografadas. Guarde o arquivo em local protegido da FAG.</p>
       <button class="btn" id="btBkp">⬇ Baixar cópia de segurança</button></div>
+    <div class="card"><h2>Modelo do contrato</h2><div id="modeloInfo" class="small muted">Carregando…</div>
+      <p class="small muted">Arquivo Word com os campos entre chaves: {{ANO_CONTRATO}}, {{NOME_DA_ESCOLA}}, {{CNPJ}}, {{NOME_DOS_RESPONSAVEL}}, {{NUMERO_RG}}, {{NUMERO_CPF}}, {{VALOR_ANUAL_NUM}}, {{VALOR_ANUAL_EXT}}, {{VALOR_MENSAL_NUM}}, {{VALOR_MENSAL_EXT}}, {{VALOR_MENSAL_PACTO_NUM}}, {{VALOR_MENSAL_PACTO_EXT}}, {{VIGENCIA_CONTRATO}}. Ao aprovar uma proposta, o contrato sai preenchido em PDF e Word e fica nos Arquivos da escola.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn sec" style="cursor:pointer">⬆ Enviar modelo (.docx)<input type="file" id="modeloUp" accept=".docx" hidden></label>
+        <button class="btn sec" id="modeloDown">⬇ Baixar modelo atual</button><button class="btn sec" id="modeloTeste">🧪 Gerar exemplo (dados fictícios)</button></div></div>
     <div class="card"><h2>Histórico de alterações</h2><p class="small muted" style="margin-top:0">Tudo o que muda nas mensalidades e nos acessos SIG / Senha Web fica registrado: quem mudou, quando, o que era antes e o que ficou. O gestor geral pode <b>desfazer</b> qualquer alteração. Senhas apagadas ou trocadas podem ser vistas aqui para recadastrar.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" id="btHistAcc">🔐 Histórico dos acessos SIG / Web</button><button class="btn sec" id="btHistMens">💲 Histórico das mensalidades</button></div></div>
     <div class="card"><h2>Registro de acessos sensíveis</h2><ul class="list">${aud.slice(0, 50).map(a => `<li><span>${esc(pn[a.quem] || "?")} · ${esc(a.acao)} ${a.registro && S.esc[a.registro] ? "· " + esc(S.esc[a.registro].nome) : ""}</span><span class="small muted">${fmtDate(a.quando)}</span></li>`).join("") || "<li class='muted'>Nada registrado.</li>"}</ul></div>`;
@@ -1060,6 +1126,7 @@ async function pgConfig(c){
   $("#btMon").onclick = () => abrirImportador(S, async () => { setEscolas(await S.api.select("escolas", { order: ["nome"] })); });
   $("#btGal").onclick = copiarGaleriaMonday;
   $("#btHistAcc").onclick = () => abrirHistorico("escolas_acessos");
+  ligarModeloContrato();
   $("#btHistMens").onclick = () => abrirHistorico("mensalidades");
   $("#btBkp").onclick = async () => {
     const b = $("#btBkp"); b.disabled = true; b.textContent = "Gerando…";

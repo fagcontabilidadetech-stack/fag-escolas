@@ -153,3 +153,25 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .battery i{cursor:default;transition:filter .1s}
 .battery i:hover{filter:brightness(1.12) saturate(1.1)}
 .bat-tip{position:fixed;z-index:300;display:none;background:var(--navy,#1f2f5c);color:#fff;font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:7px;white-space:nowrap;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+
+/* ===================== Sino de notificações ===================== */
+.sino{position:relative;border:1px solid var(--line,#ece4cf);background:#fff;border-radius:12px;width:42px;height:40px;font-size:19px;cursor:pointer;display:inline-grid;place-items:center;padding:0}
+.sino:hover{background:#f7f3e7}
+.sino b{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#e2445c;color:#fff;font:700 11.5px/20px system-ui,sans-serif;box-shadow:0 0 0 2px #fff}
+.sino b.p{background:#f46e16}
+.sino.tem{animation:sinoBalanca 1.6s ease-in-out 2}
+@keyframes sinoBalanca{0%,100%{transform:rotate(0)}10%,30%{transform:rotate(-14deg)}20%,40%{transform:rotate(14deg)}50%{transform:rotate(0)}}
+.nt-pop{width:min(380px,92vw)}
+.nt-tabs{display:flex;gap:6px;margin-bottom:8px}
+.nt-tabs button{flex:1;border:0;border-radius:8px;padding:8px;background:#f4f0e3;font-weight:600;cursor:pointer;font-size:13px}
+.nt-tabs button.on{background:var(--blue,#3560b5);color:#fff}
+.nt-lista{max-height:min(380px,55vh);overflow:auto;display:flex;flex-direction:column;gap:6px}
+.nt-it{display:flex;flex-direction:column;gap:3px;text-align:left;border:1px solid var(--line,#ece4cf);background:#fff;border-radius:10px;padding:9px 11px;cursor:pointer;font-size:13px;width:100%}
+.nt-it:hover{border-color:#b9c9ea;background:#f7f9fe}
+.nt-it > span{color:var(--muted,#6b7488);font-size:12px}
+.nt-pe{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.nt-aviso{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:250;width:min(360px,calc(100vw - 24px));background:#fff;border:1px solid #c9d6f0;border-left:5px solid var(--blue,#3560b5);border-radius:14px;padding:14px 16px;box-shadow:0 16px 40px -12px rgba(31,47,92,.45);animation:ntEntra .35s ease-out}
+.nt-av-h{font-weight:700;color:var(--navy,#1f2f5c);margin-bottom:6px}
+.nt-av-l{font-size:13px;display:flex;flex-direction:column;gap:3px}
+@keyframes ntEntra{from{transform:translateY(20px);opacity:0}to{transform:none;opacity:1}}
+@media (max-width:760px){.sino{width:38px;height:38px;font-size:17px}}

@@ -108,6 +108,7 @@ async function boot(){
   escolas.forEach(e => (e.responsaveis || []).forEach(n => names.add(n)));
   S.team = [...names].filter(Boolean).sort();
   renderNav(); window.onhashchange = route; route();
+  iniciarNotificacoes();
 }
 function setEscolas(list){ S.escolas = list; S.esc = Object.fromEntries(list.map(e => [e.id, e])); }
 const escNome = id => S.esc[id]?.nome || (id ? "?" : "—");
@@ -134,6 +135,78 @@ function renderNav(){
   $("#btPin").onclick = trocarPin;
   atualizarBadges();
 }
+/* =============== NOTIFICAÇÕES DE TAREFAS (sino) =============== */
+const N = { novas: [], pend: [], vistas: new Set(), desde: "", timer: null };
+const normNome = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const ehMeu = t => (t.responsaveis || []).some(n => { const a = normNome(n), b = normNome(S.me?.nome); return a && (a === b || b.startsWith(a + " ")); });
+function sinoHTML(){
+  if (!S.me || !tem("tarefas")) return "";
+  const n = N.novas.length, p = N.pend.length;
+  return `<button class="sino ${n ? "tem" : ""}" data-sino="novas" title="Tarefas novas para você">🔔${n ? `<b>${n}</b>` : ""}</button>
+    <button class="sino" data-sino="pend" title="Suas tarefas sem concluir">📋${p ? `<b class="p">${p}</b>` : ""}</button>`;
+}
+function pintarSino(){ $$(".pg-h").forEach(h => { h.querySelectorAll("[data-sino]").forEach(b => b.remove()); h.insertAdjacentHTML("beforeend", sinoHTML()); }); }
+async function carregarNotificacoes(){
+  if (!S.me || !tem("tarefas")) return;
+  const [ts, vs, cf] = await Promise.all([
+    S.api.select("tarefas").catch(() => []),
+    S.api.select("tarefa_vistas", { eq: { usuario: S.me.id } }).catch(() => []),
+    N.desde ? [] : S.api.select("config", { eq: { chave: "notif_desde" } }).catch(() => [])]);
+  if (!N.desde) N.desde = cf[0]?.valor || "1970-01-01";
+  N.vistas = new Set(vs.map(v => v.tarefa_id));
+  const minhas = ts.filter(t => t.status !== "concluida" && ehMeu(t)).map(t => ({ ...t, _escola: t.escola_id ? escNome(t.escola_id) : "FAG / geral" }));
+  N.pend = minhas.sort((a, b) => (a.prazo || "9999").localeCompare(b.prazo || "9999"));
+  N.novas = minhas.filter(t => !N.vistas.has(t.id) && t.criado_por !== S.me.nome && String(t.criado_em) >= String(N.desde))
+    .sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em)));
+  pintarSino(); avisarNovas();
+}
+async function marcarVista(ids){
+  ids = [].concat(ids).filter(id => id && !N.vistas.has(id)); if (!ids.length) return;
+  ids.forEach(id => N.vistas.add(id));
+  await S.api.upsert("tarefa_vistas", ids.map(id => ({ tarefa_id: id, usuario: S.me.id })), "tarefa_id,usuario", { ignoreDuplicates: true }).catch(() => {});
+  N.novas = N.novas.filter(t => !ids.includes(t.id)); pintarSino();
+}
+const itemTarefa = t => { const venc = t.prazo && t.prazo < today();
+  return `<button class="nt-it" data-nt="${t.id}"><b>${esc(t.titulo)}</b><span>${esc(t._escola)}${t.prazo ? ` · <span style="${venc ? "color:var(--bad);font-weight:700" : ""}">prazo ${fmtDate(t.prazo)}${venc ? " (vencido)" : ""}</span>` : ""}</span>
+    <span>${chip(ST.tarefa, t.status, { cls: "mini" })}${t.origem === "escola" ? ` <span class="small muted">📩 da escola</span>` : ""}${t.criado_por ? ` <span class="small muted">· por ${esc(t.criado_por)}</span>` : ""}</span></button>`; };
+function abrirSino(anchor, aba){
+  const lista = aba === "novas" ? N.novas : N.pend;
+  const pop = popover(anchor, `<div class="nt-pop"><div class="nt-tabs"><button data-ab="novas" class="${aba === "novas" ? "on" : ""}">🔔 Novas (${N.novas.length})</button><button data-ab="pend" class="${aba === "pend" ? "on" : ""}">📋 Sem concluir (${N.pend.length})</button></div>
+    <div class="nt-lista">${lista.map(itemTarefa).join("") || `<div class="muted small" style="padding:14px">${aba === "novas" ? "Nenhuma tarefa nova. 👍" : "Nenhuma tarefa pendente para você. 🎉"}</div>`}</div>
+    <div class="nt-pe">${aba === "novas" && N.novas.length ? `<button class="btn sm sec" id="ntVis">Marcar todas como vistas</button>` : ""}
+      <button class="btn sm sec" id="ntTodas">Ver minhas tarefas</button>
+      ${"Notification" in window && Notification.permission === "default" ? `<button class="btn sm sec" id="ntPerm">🔔 Avisar também no navegador</button>` : ""}</div></div>`);
+  pop.querySelectorAll("[data-ab]").forEach(b => b.onclick = () => { closePop(); abrirSino(anchor, b.dataset.ab); });
+  pop.querySelectorAll("[data-nt]").forEach(b => b.onclick = () => { closePop(); const t = lista.find(x => x.id === b.dataset.nt); abrirTarefa(t, () => { carregarNotificacoes(); if (location.hash.includes("tarefas")) route(); }); });
+  pop.querySelector("#ntVis")?.addEventListener("click", async () => { closePop(); await marcarVista(N.novas.map(t => t.id)); toast("Tarefas marcadas como vistas"); });
+  pop.querySelector("#ntTodas").onclick = () => { closePop(); (pgTarefas.f ||= { origem: "", resp: "" }).resp = S.team.find(n => ehMeu({ responsaveis: [n] })) || S.me.nome; location.hash = "#/tarefas"; if (location.hash === "#/tarefas") route(); };
+  pop.querySelector("#ntPerm")?.addEventListener("click", async () => { closePop(); const r = await Notification.requestPermission(); toast(r === "granted" ? "Pronto: o navegador também vai avisar" : "Avisos do navegador não foram permitidos"); });
+}
+/* aviso na tela (e no navegador, se a aba estiver em segundo plano) para tarefas novas ainda não avisadas nesta sessão */
+function avisarNovas(){
+  let avisadas; try { avisadas = new Set(JSON.parse(sessionStorage.getItem("fag_avisadas_" + S.me.id) || "[]")); } catch { avisadas = new Set(); }
+  const inedit = N.novas.filter(t => !avisadas.has(t.id)); if (!inedit.length) return;
+  inedit.forEach(t => avisadas.add(t.id)); try { sessionStorage.setItem("fag_avisadas_" + S.me.id, JSON.stringify([...avisadas])); } catch {}
+  const txt = inedit.length === 1 ? `Nova tarefa para você: ${inedit[0].titulo}` : `Você tem ${inedit.length} tarefas novas`;
+  document.querySelector(".nt-aviso")?.remove();
+  const el = document.createElement("div"); el.className = "nt-aviso"; el.setAttribute("role", "alert");
+  el.innerHTML = `<div class="nt-av-h">🔔 ${esc(txt)}</div><div class="nt-av-l">${inedit.slice(0, 3).map(t => `<div>• ${esc(t.titulo)} <span class="muted">— ${esc(t._escola)}${t.criado_por ? ", por " + esc(t.criado_por) : ""}</span></div>`).join("")}${inedit.length > 3 ? `<div class="muted">e mais ${inedit.length - 3}…</div>` : ""}</div>
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-av="ver">Ver tarefas</button><button class="btn sm sec" data-av="x">Depois</button></div>`;
+  document.body.append(el);
+  el.querySelector('[data-av="x"]').onclick = () => el.remove();
+  el.querySelector('[data-av="ver"]').onclick = () => { el.remove(); const s = document.querySelector('[data-sino="novas"]'); if (s) abrirSino(s, "novas"); };
+  if (document.hidden && "Notification" in window && Notification.permission === "granted"){
+    try { const n = new Notification("CRM FAG Escolas", { body: txt, icon: "assets/icon-192.png", tag: "fag-tarefas" }); n.onclick = () => { focus(); n.close(); }; } catch {}
+  }
+}
+function iniciarNotificacoes(){
+  if (!tem("tarefas")) return;
+  carregarNotificacoes();
+  clearInterval(N.timer); N.timer = setInterval(carregarNotificacoes, 60000);   // confere a cada minuto
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-sino]"); if (b){ e.stopPropagation(); abrirSino(b, b.dataset.sino); } }, true);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.me) carregarNotificacoes(); });
+
 async function atualizarBadges(){
   if (!tem("tarefas")) return;
   const t = await S.api.select("tarefas", { eq: { origem: "escola", status: "a_fazer" } }).catch(() => []);
@@ -150,7 +223,7 @@ function route(){
      contabil: pgContabil, atas: pgAtas, tarefas: pgTarefas, equipe: pgEquipe, config: pgConfig })[S.page](c)
     .catch(e => { console.error(e); c.innerHTML = `<div class="notice bad">Erro ao carregar: ${esc(e.message)}</div>`; });
 }
-const header = (titulo, extra = "") => `<div class="pg-h"><button class="btn sec sm mtoggle" data-menu>☰</button><h1>${titulo}</h1><div class="sp"></div>${extra}</div>`;
+const header = (titulo, extra = "") => `<div class="pg-h"><button class="btn sec sm mtoggle" data-menu>☰</button><h1>${titulo}</h1><div class="sp"></div>${extra}${sinoHTML()}</div>`;
 const anoSel = (id, anos, sel) => `<select class="in" id="${id}" style="width:auto">${[...new Set(anos)].sort().reverse().map(a => `<option ${a == sel ? "selected" : ""}>${a}</option>`).join("")}</select>`;
 const thisYear = () => new Date().getFullYear();
 async function audit(acao, tabela, registro, detalhe){ try { await S.api.insert("auditoria", { acao, tabela, registro, detalhe, quem: S.me.id }); } catch {} }
@@ -801,7 +874,7 @@ async function pgTarefas(c){
     onEdit: async (r, k, v) => { const p = { [k]: v }; if (k === "status") p.concluido_em = v === "concluida" ? new Date().toISOString() : null; await S.api.update("tarefas", { id: r.id }, p); if (k === "status") atualizarBadges(); } });
 }
 async function abrirTarefa(t, done){
-  const nova = !t.id; t = { status: "a_fazer", responsaveis: [S.me.nome], visivel_escola: false, ...t };
+  const nova = !t.id; if (!nova) marcarVista(t.id); t = { status: "a_fazer", responsaveis: [S.me.nome], visivel_escola: false, ...t };
   const coms = nova ? [] : await S.api.select("comentarios", { eq: { tarefa_id: t.id }, order: ["criado_em"] }).catch(() => []);
   const md = modal(`<h2>${nova ? "Nova tarefa" : "Tarefa"}</h2>
     ${t.origem === "escola" ? `<div class="notice warn small">📩 Solicitação enviada pela escola pelo portal em ${fmtDate(t.criado_em)}.</div>` : ""}
@@ -832,7 +905,7 @@ async function abrirTarefa(t, done){
       const file = md.q("#tf")?.files?.[0];
       if (file){ const path = `${d.escola_id || "geral"}/${Date.now()}_${file.name.replace(/[^\w.\-]/g, "_")}`; await S.api.files.upload(path, file);
         await S.api.update("tarefas", { id }, { arquivos: [...(t.arquivos || []), { nome: file.name, path }] }); }
-      md.close(); toast("Tarefa salva"); atualizarBadges(); done?.();
+      md.close(); toast("Tarefa salva"); atualizarBadges(); carregarNotificacoes(); done?.();
     } catch (err){ md.q("#er").textContent = err.message; }
   };
   md.q("#del")?.addEventListener("click", async () => { if (!confirm("Excluir esta tarefa?")) return; await S.api.remove("tarefas", { id: t.id }); md.close(); done?.(); });

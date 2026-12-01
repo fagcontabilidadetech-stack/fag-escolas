@@ -97,38 +97,343 @@ function juntarRuns(xml){
   return ser.serializeToString(doc);
 }
 
-/* ---------- PDF a partir do .docx preenchido ---------- */
-export async function docxParaPdf(docxBlob){
-  const { renderAsync, html2pdf } = await libs();
-  const wrap = document.createElement("div"), box = document.createElement("div");
-  wrap.style.cssText = "position:fixed;left:-12000px;top:0;width:794px;overflow:visible";   // fora da tela
-  box.style.cssText = "width:794px;background:#fff";
-  wrap.append(box); document.body.append(wrap);
-  try {
-    await renderAsync(docxBlob, box, null, { inWrapper: false, ignoreWidth: false, ignoreHeight: true, breakPages: true, experimental: true, useBase64URL: true });
-    box.querySelectorAll("section.docx").forEach(s => { s.style.boxShadow = "none"; s.style.margin = "0"; s.style.minHeight = "0"; });
-    // sem hifenização automática: o gerador de PDF não desenha o hífen e a palavra ficaria partida
-    const st = document.createElement("style"); st.textContent = "*{hyphens:manual!important;-webkit-hyphens:manual!important}"; box.prepend(st);
-    await new Promise(r => setTimeout(r, 700));   // a biblioteca ajusta as tabulações (assinaturas) ~0,5 s depois de montar
-    // linhas de assinatura (vários TABs seguidos): segunda coluna começa no meio da página, sem quebrar linha
-    box.querySelectorAll("p").forEach(p => {
-      const tabs = [...p.querySelectorAll("[class$='tab-stop']")]; if (tabs.length < 3) return;
-      p.style.whiteSpace = "nowrap"; p.style.textAlign = "left";
-      tabs.forEach(t => { t.style.display = "inline-block"; t.style.width = "0px"; });
-      const pr = p.getBoundingClientRect(), l = tabs[0].getBoundingClientRect().left - pr.left;
-      tabs[0].style.width = Math.max(16, pr.width * 0.56 - l) + "px";
+/* ---------- PDF a partir do .docx preenchido ----------
+   PDF de verdade (texto selecionável), montado a partir do próprio Word:
+   tamanho da página, margens, fonte, tamanhos, negrito/sublinhado, alinhamento,
+   espaçamento entre linhas, recuos, marcadores, tabulações e imagens do modelo.
+   Fonte: Liberation Serif (mesmas medidas da Times New Roman, padrão do Word). */
+const FONTE = "ContratoSerif";
+let _fontes;
+async function fontes(pdfMake){
+  if (_fontes) return _fontes;
+  const arq = { normal: "LiberationSerif-Regular.ttf", bold: "LiberationSerif-Bold.ttf", italics: "LiberationSerif-Italic.ttf", bolditalics: "LiberationSerif-BoldItalic.ttf" };
+  const base = new URL("../assets/fonts/", import.meta.url);
+  const vfs = {};
+  await Promise.all(Object.entries(arq).map(async ([k, nome]) => {
+    const buf = await (await fetch(new URL(nome, base))).arrayBuffer();
+    let bin = ""; const u8 = new Uint8Array(buf);
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    vfs[nome] = btoa(bin);
+    // mesma fonte no navegador, para medir textos (posição das tabulações)
+    const face = new FontFace(FONTE, buf, { weight: k.startsWith("bold") ? "700" : "400", style: k.includes("italics") ? "italic" : "normal" });
+    await face.load(); document.fonts.add(face);
+  }));
+  pdfMake.vfs = { ...(pdfMake.vfs || {}), ...vfs };
+  return (_fontes = { [FONTE]: arq });
+}
+let _ctx;
+function medir(txt, f){
+  _ctx ||= document.createElement("canvas").getContext("2d");
+  _ctx.font = `${f.italics ? "italic " : ""}${f.bold ? "700 " : "400 "}${f.fontSize * 10}px ${FONTE}`;
+  return _ctx.measureText(txt).width / 10;
+}
+
+const tw = v => (+v || 0) / 20;                 // twips → pontos
+const filhos = (n, nome) => n ? [...n.childNodes].filter(c => c.nodeType === 1 && (!nome || c.localName === nome)) : [];
+const filho = (n, nome) => filhos(n, nome)[0];
+const at = (n, nome) => n ? (n.getAttributeNS(W, nome) ?? n.getAttribute("w:" + nome)) : null;
+const ligado = n => { if (!n) return undefined; const v = at(n, "val"); return !(v === "0" || v === "false" || v === "off" || v === "none"); };
+
+function lerRPr(rp, base = {}){
+  const o = { ...base }; if (!rp) return o;
+  for (const c of filhos(rp)){
+    switch (c.localName){
+      case "b": o.bold = ligado(c); break;
+      case "i": o.italics = ligado(c); break;
+      case "u": o.u = ligado(c); break;
+      case "strike": o.strike = ligado(c); break;
+      case "sz": o.fontSize = (+at(c, "val") || 20) / 2; break;
+      case "color": { const v = at(c, "val"); o.color = v && v !== "auto" ? "#" + v : undefined; break; }
+      case "vertAlign": o.va = at(c, "val"); break;
+      case "caps": o.caps = ligado(c); break;
+      case "vanish": o.vanish = ligado(c); break;
+    }
+  }
+  return o;
+}
+function lerPPr(pp, base = {}){
+  const o = { ...base, ind: { ...(base.ind || {}) }, sp: { ...(base.sp || {}) } }; if (!pp) return o;
+  for (const c of filhos(pp)){
+    switch (c.localName){
+      case "jc": o.jc = at(c, "val"); break;
+      case "spacing": for (const k of ["before", "after", "line", "lineRule"]){ const v = at(c, k); if (v != null) o.sp[k] = v; } break;
+      case "ind": for (const k of ["left", "start", "right", "end", "firstLine", "hanging"]){ const v = at(c, k); if (v != null) o.ind[k] = v; } break;
+      case "numPr": o.num = { id: at(filho(c, "numId"), "val"), lvl: +(at(filho(c, "ilvl"), "val") || 0) }; break;
+      case "tabs": o.tabs = filhos(c, "tab").filter(t => at(t, "val") !== "clear").map(t => ({ pos: tw(at(t, "pos")), val: at(t, "val") })).sort((a, b) => a.pos - b.pos); break;
+      case "pageBreakBefore": o.pageBreakBefore = ligado(c); break;
+    }
+  }
+  return o;
+}
+
+function lerEstilos(xml){
+  const est = { p: {}, r: {}, defR: {}, defP: {} };
+  if (!xml) return est;
+  const d = new DOMParser().parseFromString(xml, "application/xml");
+  const dd = d.getElementsByTagNameNS(W, "docDefaults")[0];
+  if (dd){
+    est.defR = lerRPr(filho(filho(dd, "rPrDefault"), "rPr"));
+    est.defP = lerPPr(filho(filho(dd, "pPrDefault"), "pPr"));
+  }
+  const brutos = {};
+  for (const s of d.getElementsByTagNameNS(W, "style")) brutos[at(s, "styleId")] = s;
+  const resolver = (id, vistos = new Set()) => {
+    const s = brutos[id]; if (!s || vistos.has(id)) return { p: {}, r: {} };
+    vistos.add(id);
+    const pai = at(filho(s, "basedOn"), "val"), b = pai ? resolver(pai, vistos) : { p: {}, r: {} };
+    return { p: lerPPr(filho(s, "pPr"), b.p), r: lerRPr(filho(s, "rPr"), b.r), tipo: at(s, "type"), padrao: at(s, "default") === "1" };
+  };
+  for (const id of Object.keys(brutos)){
+    const r = resolver(id);
+    if (r.tipo === "paragraph"){ est.p[id] = r; if (r.padrao) est.normal = id; }
+    else if (r.tipo === "character") est.r[id] = r;
+  }
+  return est;
+}
+function lerNumeracao(xml){
+  const num = {}; if (!xml) return num;
+  const d = new DOMParser().parseFromString(xml, "application/xml"), abs = {};
+  for (const a of d.getElementsByTagNameNS(W, "abstractNum")){
+    const lv = {};
+    for (const l of filhos(a, "lvl")) lv[at(l, "ilvl")] = { fmt: at(filho(l, "numFmt"), "val"), txt: at(filho(l, "lvlText"), "val") ?? "", start: +(at(filho(l, "start"), "val") || 1), p: lerPPr(filho(l, "pPr")), r: lerRPr(filho(l, "rPr")) };
+    abs[at(a, "abstractNumId")] = lv;
+  }
+  for (const n of d.getElementsByTagNameNS(W, "num")) num[at(n, "numId")] = abs[at(filho(n, "abstractNumId"), "val")] || {};
+  return num;
+}
+const ROMANO = n => { let r = "", v = [[1000,"m"],[900,"cm"],[500,"d"],[400,"cd"],[100,"c"],[90,"xc"],[50,"l"],[40,"xl"],[10,"x"],[9,"ix"],[5,"v"],[4,"iv"],[1,"i"]]; for (const [a, s] of v) while (n >= a){ r += s; n -= a; } return r; };
+function fmtNum(n, fmt){
+  switch (fmt){
+    case "lowerLetter": return String.fromCharCode(96 + ((n - 1) % 26) + 1);
+    case "upperLetter": return String.fromCharCode(64 + ((n - 1) % 26) + 1);
+    case "lowerRoman": return ROMANO(n);
+    case "upperRoman": return ROMANO(n).toUpperCase();
+    case "decimalZero": return String(n).padStart(2, "0");
+    default: return String(n);
+  }
+}
+// marcadores desenhados (não dependem de fonte de símbolos)
+function marcador(ch, tam, cor = "#000"){
+  const s = tam * 0.62;
+  if (/[✔✓✅]/.test(ch)) return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 10 10"><path d="M1 5.4 L3.8 8.2 L9 1.8" fill="none" stroke="${cor}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`, width: s, margin: [0, tam * 0.22, 0, 0] };
+  if (/[▪■◼▫□]/.test(ch)) return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 10 10"><rect x="2.5" y="2.5" width="5" height="5" fill="${cor}"/></svg>`, width: s, margin: [0, tam * 0.22, 0, 0] };
+  if (/^[o○◦]$/.test(ch)) return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 10 10"><circle cx="5" cy="5" r="2.4" fill="none" stroke="${cor}" stroke-width="0.9"/></svg>`, width: s, margin: [0, tam * 0.22, 0, 0] };
+  if (/[●•·⬤]/.test(ch) || !ch.trim()) return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 10 10"><circle cx="5" cy="5" r="2.6" fill="${cor}"/></svg>`, width: s, margin: [0, tam * 0.22, 0, 0] };
+  return null;
+}
+
+function docxParaDefinicao(zip){
+  const ler = p => zip.file(p)?.asText();
+  const doc = new DOMParser().parseFromString(ler("word/document.xml"), "application/xml");
+  const est = lerEstilos(ler("word/styles.xml")), numeracao = lerNumeracao(ler("word/numbering.xml"));
+  const settings = ler("word/settings.xml") || "";
+  const tabPadrao = tw((settings.match(/defaultTabStop w:val="(\d+)"/) || [])[1] || 720) || 36;
+  const rels = {};
+  const relXml = ler("word/_rels/document.xml.rels") || "";
+  for (const m of relXml.matchAll(/<Relationship\b[^>]*>/g)){ const id = (m[0].match(/Id="([^"]+)"/) || [])[1], t = (m[0].match(/Target="([^"]+)"/) || [])[1]; if (id && t) rels[id] = t.replace(/^\/?word\//, "").replace(/^\//, ""); }
+  const imagem = id => {
+    const alvo = rels[id]; if (!alvo) return null;
+    const f = zip.file("word/" + alvo); if (!f) return null;
+    const ext = alvo.split(".").pop().toLowerCase(), mime = ext === "png" ? "image/png" : (ext === "jpg" || ext === "jpeg") ? "image/jpeg" : null;
+    if (!mime) return null;
+    const u8 = f.asUint8Array(); let bin = "";
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return `data:${mime};base64,${btoa(bin)}`;
+  };
+
+  const body = doc.getElementsByTagNameNS(W, "body")[0];
+  const sect = filho(body, "sectPr");
+  const pg = filho(sect, "pgSz"), mg = filho(sect, "pgMar");
+  const largura = tw(at(pg, "w")) || 595.3, altura = tw(at(pg, "h")) || 841.9;
+  const margens = [tw(at(mg, "left")) || 72, tw(at(mg, "top")) || 72, tw(at(mg, "right")) || 72, tw(at(mg, "bottom")) || 72];
+  const util = largura - margens[0] - margens[2];
+  const normal = est.p[est.normal || "Normal"] || { p: {}, r: {} };
+  const contadores = {};
+
+  const conteudo = [];
+  for (const el of filhos(body)){
+    if (el.localName === "p") conteudo.push(...paragrafo(el, util));
+    else if (el.localName === "tbl") conteudo.push(tabela(el, util));
+  }
+  // tira linhas vazias do fim (evita página em branco)
+  while (conteudo.length && conteudo[conteudo.length - 1]._vazio) conteudo.pop();
+  // bloco final de assinaturas fica inteiro na mesma página (não deixa testemunhas sozinhas)
+  const txt = n => JSON.stringify(n.text ?? n.columns ?? "");
+  let ini = conteudo.findIndex(n => /assinam o presente|por estarem justos/i.test(txt(n)));
+  if (ini < 0) ini = conteudo.findIndex(n => /S[ãa]o Paulo, \d/.test(txt(n)));
+  if (ini > 0){ const bloco = conteudo.splice(ini); conteudo.push({ stack: bloco, unbreakable: true }); }
+
+  return {
+    pageSize: { width: largura, height: altura }, pageMargins: margens,
+    content: conteudo, defaultStyle: { font: FONTE, fontSize: est.defR.fontSize || 10 },
+    info: { title: "Contrato", creator: "FAG Escolas" },
+  };
+
+  function paragrafo(p, larguraDisp){
+    const pPr = filho(p, "pPr");
+    const sid = at(filho(pPr, "pStyle"), "val");
+    const sty = (sid && est.p[sid]) || normal;
+    let props = lerPPr(pPr, lerPPr(null, { ...est.defP, ...sty.p, ind: { ...(est.defP.ind || {}), ...(sty.p.ind || {}) }, sp: { ...(est.defP.sp || {}), ...(sty.p.sp || {}) } }));
+    const rBase = { ...est.defR, ...sty.r };
+    // numeração / marcadores
+    let rotulo = null;
+    if (props.num && props.num.id && props.num.id !== "0"){
+      const lv = (numeracao[props.num.id] || {})[props.num.lvl];
+      if (lv){
+        props = lerPPr(null, { ...props, ind: { ...(lv.p.ind || {}), ...(filho(pPr, "ind") ? lerPPr(pPr).ind : {}) }, tabs: props.tabs || lv.p.tabs });
+        const chave = props.num.id;
+        contadores[chave] ||= {}; const ct = contadores[chave];
+        ct[props.num.lvl] = (ct[props.num.lvl] ?? (lv.start - 1)) + 1;
+        Object.keys(ct).forEach(k => { if (+k > props.num.lvl) delete ct[k]; });
+        if (lv.fmt === "bullet") rotulo = { bala: lv.txt, r: lerRPr(null, { ...rBase, ...lv.r }) };
+        else if (lv.fmt !== "none"){
+          const lvs = numeracao[props.num.id];
+          rotulo = { txt: lv.txt.replace(/%(\d)/g, (_, k) => fmtNum(ct[+k - 1] ?? lvs[+k - 1]?.start ?? 1, lvs[+k - 1]?.fmt)), r: lerRPr(null, { ...rBase, ...lv.r }) };
+        }
+      }
+    }
+    const marcaR = lerRPr(filho(pPr, "rPr"), rBase);
+
+    // runs → pedaços de texto
+    const itens = [];       // {t, f} | {tab:true} | {br:true} | {img} | {pagina:true}
+    const andar = no => {
+      for (const c of filhos(no)){
+        if (c.localName === "r") run(c);
+        else if (["hyperlink", "ins", "smartTag", "fldSimple", "customXml"].includes(c.localName)) andar(c);
+        else if (c.localName === "sdt") andar(filho(c, "sdtContent"));
+      }
+    };
+    const run = r => {
+      const rp = filho(r, "rPr");
+      const rs = at(filho(rp, "rStyle"), "val");
+      const f = lerRPr(rp, { ...rBase, ...((rs && est.r[rs]?.r) || {}) });
+      if (f.vanish) return;
+      for (const c of filhos(r)){
+        switch (c.localName){
+          case "t": itens.push({ t: f.caps ? c.textContent.toUpperCase() : c.textContent, f }); break;
+          case "tab": itens.push({ tab: true, f }); break;
+          case "br": itens.push(at(c, "type") === "page" ? { pagina: true } : { br: true, f }); break;
+          case "cr": itens.push({ br: true, f }); break;
+          case "noBreakHyphen": itens.push({ t: "‑", f }); break;
+          case "sym": break;
+          case "drawing": case "pict": {
+            const blip = c.getElementsByTagNameNS("http://schemas.openxmlformats.org/drawingml/2006/main", "blip")[0];
+            const ext = c.getElementsByTagNameNS("http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing", "extent")[0];
+            const id = blip && (blip.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "embed") || blip.getAttribute("r:embed"));
+            const src = id && imagem(id);
+            if (src) itens.push({ img: src, w: ext ? +ext.getAttribute("cx") / 12700 : 100, h: ext ? +ext.getAttribute("cy") / 12700 : 60 });
+            break;
+          }
+        }
+      }
+    };
+    andar(p);
+
+    const ind = props.ind, sp = props.sp;
+    const esq = tw(ind.left ?? ind.start), dir = tw(ind.right ?? ind.end), primeira = tw(ind.firstLine), pendurado = tw(ind.hanging);
+    const antes = tw(sp.before), depois = tw(sp.after);
+    let lineHeight = 1;
+    if (sp.line){ const l = +sp.line; if (!sp.lineRule || sp.lineRule === "auto") lineHeight = l / 240; else lineHeight = Math.max(0.6, tw(l) / ((marcaR.fontSize || 10) * 1.15)); }
+    const alin = { both: "justify", distribute: "justify", center: "center", right: "right", end: "right" }[props.jc] || "left";
+
+    const frag = (t, f) => {
+      const o = { text: t, fontSize: f.fontSize || 10 };
+      if (f.bold) o.bold = true; if (f.italics) o.italics = true;
+      const dec = f.u ? "underline" : f.strike ? "lineThrough" : null; if (dec) o.decoration = dec;
+      if (f.color) o.color = f.color;
+      if (f.va === "superscript") o.sup = true; else if (f.va === "subscript") o.sub = true;
+      return o;
+    };
+    const saida = [];
+    const pedacos = [[]];   // separado por quebra de página
+    for (const it of itens){ if (it.pagina) pedacos.push([]); else pedacos[pedacos.length - 1].push(it); }
+
+    pedacos.forEach((lista, idx) => {
+      const quebraAntes = (idx > 0) || (idx === 0 && props.pageBreakBefore);
+      const imgs = lista.filter(i => i.img), textoItens = lista.filter(i => !i.img);
+      const temTexto = textoItens.some(i => (i.t && i.t.length) || i.tab || i.br);
+      // imagens do parágrafo (logo etc.)
+      for (const im of imgs){
+        let w = im.w, h = im.h; if (w > larguraDisp){ h = h * larguraDisp / w; w = larguraDisp; }
+        saida.push({ image: im.img, width: w, height: h, alignment: alin === "justify" ? "left" : alin, margin: [esq, antes, dir, temTexto ? 0 : depois] });
+      }
+      if (imgs.length && !temTexto) return;
+      // tira espaços sobrando antes de quebra de linha e no fim
+      for (let k = 0; k < textoItens.length; k++){
+        const prox = textoItens[k + 1];
+        if (textoItens[k].t != null && (!prox || prox.br)) textoItens[k] = { ...textoItens[k], t: textoItens[k].t.replace(/[  ]+$/, "") };
+      }
+      const vazio = !textoItens.some(i => (i.t && i.t.trim()) || i.tab);
+      const margem = [esq, imgs.length ? 0 : antes, dir, depois];
+      let no;
+      if (vazio){
+        no = { text: " ", fontSize: marcaR.fontSize || 10, lineHeight, margin: margem, _vazio: true };
+      } else if (textoItens.some(i => i.tab) && !rotulo){
+        no = linhaComTabs(textoItens, props, esq, larguraDisp - esq - dir, frag, lineHeight, margem);
+      } else {
+        const partes = textoItens.map(i => i.tab ? frag(" ", i.f) : i.br ? { text: "\n", fontSize: i.f.fontSize || 10 } : frag(i.t, i.f));
+        no = { text: partes, alignment: alin, lineHeight, margin: margem };
+        if (!rotulo && primeira) no.leadingIndent = primeira;
+        if (!rotulo && pendurado){ no.leadingIndent = 0; no.margin = [esq, margem[1], dir, depois]; }
+        if (rotulo){
+          const larg = Math.max(pendurado || 18, 12), tam = rotulo.r.fontSize || 10;
+          const bala = rotulo.bala != null ? marcador(rotulo.bala, tam, rotulo.r.color || "#000") : null;
+          const col1 = bala ? { stack: [bala], width: larg } : { ...frag(rotulo.txt, rotulo.r), width: larg, lineHeight };
+          no = { columns: [col1, { text: partes, alignment: alin, lineHeight, width: "*" }], columnGap: 0, margin: [Math.max(0, esq - larg), margem[1], dir, depois] };
+        }
+      }
+      if (quebraAntes) no.pageBreak = "before";
+      saida.push(no);
     });
-    // tira o espaço sobrando no fim (evita página em branco no PDF)
-    const secs = box.querySelectorAll("section.docx"), ult = secs[secs.length - 1];
-    if (ult){ ult.style.paddingBottom = "20px"; const art = ult.querySelector("article"); [...(art || ult).children].reverse().some(el => { if (el.tagName === "P" && !el.textContent.trim() && !el.querySelector("img")){ el.remove(); return false; } return true; }); }
-    const pdf = await html2pdf().set({
-      margin: 0, filename: "contrato.pdf", image: { type: "jpeg", quality: 0.96 },
-      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff", letterRendering: true },
-      jsPDF: { unit: "pt", format: "a4", orientation: "portrait" },
-      pagebreak: { mode: ["css", "legacy"], avoid: ["p", "li", "tr", "img"] },
-    }).from(box).outputPdf("blob");
-    return pdf;
-  } finally { wrap.remove(); }
+    return saida;
+  }
+
+  function linhaComTabs(itens, props, x0, larguraTexto, frag, lineHeight, margem){
+    // divide em segmentos entre tabulações e calcula onde cada um começa (paradas do Word)
+    const segs = [[]];
+    for (const i of itens){ if (i.tab) segs.push([]); else if (!i.br) segs[segs.length - 1].push(i); }
+    const paradas = (props.tabs || []).map(t => t.pos);
+    const proxima = x => { const p = paradas.find(v => v > x + 0.01); if (p != null) return p; return (Math.floor((x + 0.01) / tabPadrao) + 1) * tabPadrao; };
+    let x = x0; const inicios = [x0];
+    segs.forEach((s, k) => {
+      x += s.reduce((a, i) => a + medir(i.t || "", i.f), 0);
+      if (k < segs.length - 1){ x = proxima(x); inicios.push(x); }
+    });
+    const cols = [];
+    segs.forEach((s, k) => {
+      const ini = inicios[k] - x0, fim = k < segs.length - 1 ? inicios[k + 1] - x0 : null;
+      if (!s.length && fim != null) { cols.push({ text: "", width: Math.max(0, fim - ini) }); return; }
+      const w = fim == null ? "*" : Math.max(0, fim - ini);
+      cols.push({ text: s.map(i => frag(i.t || "", i.f)), width: w, lineHeight, noWrap: fim != null });
+    });
+    return { columns: cols, columnGap: 0, margin: [x0, margem[1], margem[2], margem[3]] };
+  }
+
+  function tabela(tbl, larguraDisp){
+    const grade = filhos(filho(tbl, "tblGrid"), "gridCol").map(g => tw(at(g, "w")));
+    const total = grade.reduce((a, b) => a + b, 0) || larguraDisp;
+    const larguras = grade.length ? grade.map(g => g * Math.min(1, larguraDisp / total)) : null;
+    const linhas = filhos(tbl, "tr").map(tr => filhos(tr, "tc").map((tc, k) => {
+      const span = +(at(filho(filho(tc, "tcPr"), "gridSpan"), "val") || 1);
+      const lw = larguras ? larguras.slice(k, k + span).reduce((a, b) => a + b, 0) : larguraDisp / 2;
+      const cel = { stack: filhos(tc, "p").flatMap(p => paragrafo(p, lw)) };
+      if (span > 1) cel.colSpan = span;
+      return cel;
+    }));
+    // completa células de colSpan
+    linhas.forEach(l => { for (let k = 0; k < l.length; k++) if (l[k].colSpan) l.splice(k + 1, 0, ...Array(l[k].colSpan - 1).fill({})); });
+    const n = Math.max(...linhas.map(l => l.length));
+    linhas.forEach(l => { while (l.length < n) l.push({}); });
+    return { table: { widths: larguras && larguras.length === n ? larguras : Array(n).fill("*"), body: linhas }, layout: "noBorders" };
+  }
+}
+
+export async function docxParaPdf(docxBlob){
+  const { PizZip, pdfMake } = await libs();
+  const fts = await fontes(pdfMake);
+  const zip = new PizZip(await docxBlob.arrayBuffer());
+  const def = docxParaDefinicao(zip);
+  return await new Promise((ok, erro) => { try { pdfMake.createPdf(def, null, fts).getBlob(ok); } catch (e){ erro(e); } });
 }
 
 export async function gerarContrato(modeloBuf, c, e, cfg){

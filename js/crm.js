@@ -238,6 +238,9 @@ async function trocarPin(){
     try { await S.api.auth.setPin(a); m.close(); toast("PIN alterado"); } catch (e){ m.q("#er").textContent = e.message; } };
 }
 
+/* em atraso = tudo que não está pago (inclui Vacância e Sem verba); "A receber" só conta depois que o mês passou */
+const emAtraso = (m, mesAtual) => m.status !== "pago" && (m.status !== "a_receber" || m.competencia < mesAtual);
+
 /* =============== PAINEL =============== */
 async function pgPainel(c){
   const hoje = today(), mesAtual = hoje.slice(0, 7) + "-01", ano = +hoje.slice(0, 4);
@@ -253,7 +256,7 @@ async function pgPainel(c){
   const baixas = mens.filter(m => m.status === "pago" && m.data && m.data >= mesAtual && m.data < fimMes);
   const recebido = baixas.reduce((a, m) => a + (+m.valor || 0) + (+m.cartorio || 0), 0);
   const previsto = doMes.reduce((a, m) => a + (+m.valor || 0), 0);
-  const atraso = mens.filter(m => (m.status === "em_atraso" || m.status === "cobrado" || (m.status === "a_receber" && m.competencia < mesAtual)));
+  const atraso = mens.filter(m => emAtraso(m, mesAtual));
   const atrasoTot = atraso.reduce((a, m) => a + (+m.valor || 0), 0);
   const porEscola = {}; atraso.forEach(m => { porEscola[m.escola_id] ??= { v: 0, n: 0 }; porEscola[m.escola_id].v += +m.valor || 0; porEscola[m.escola_id].n++; });
   const abertas = tar.filter(t => t.status !== "concluida");
@@ -386,7 +389,7 @@ async function fichaEscola(id, tab = "resumo"){
 async function fResumo(fb, e, again){
   const ano = thisYear(); const hoje = today(); const mesAtual = hoje.slice(0, 7) + "-01";
   const [mens, tar, prest] = await Promise.all([tem("mensalidades") ? S.api.select("mensalidades", { eq: { escola_id: e.id } }) : [], tem("tarefas") ? S.api.select("tarefas", { eq: { escola_id: e.id } }) : [], tem("prestacoes") ? S.api.select("prestacoes", { eq: { escola_id: e.id, ano } }) : []]);
-  const atr = mens.filter(m => ["em_atraso","cobrado"].includes(m.status) || (m.status === "a_receber" && m.competencia < mesAtual));
+  const atr = mens.filter(m => emAtraso(m, mesAtual));
   fb.innerHTML = `
     <div class="card"><h3>Portal da escola</h3>
       ${e.chave ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="mono" style="font-size:22px;letter-spacing:3px">${fmtKey(e.chave)}</span>
@@ -458,7 +461,7 @@ async function fMens(fb, e, again){
   fb.innerHTML = (E ? `<p class="small muted" style="margin-top:0">Toque no mês para <b>dar baixa</b> ou alterar. Mês sem lançamento: toque em <b>+</b> para criar.</p>` : "") +
     (anos.map(a => { const doAno = ms.filter(m => m.competencia.startsWith(a));
       const pago = doAno.filter(m => m.status === "pago").reduce((s, m) => s + (+m.valor || 0), 0);
-      const aberto = doAno.filter(m => ["a_receber", "em_atraso", "cobrado"].includes(m.status) && m.competencia <= hojeComp).reduce((s, m) => s + (+m.valor || 0), 0);
+      const aberto = doAno.filter(m => m.status !== "pago" && m.competencia <= hojeComp).reduce((s, m) => s + (+m.valor || 0), 0);
       return `<div class="card"><h3>${a}</h3><div class="mgrid">${MESES.map((mm, i) => { const comp = `${a}-${String(i + 1).padStart(2, "0")}-01`; const m = doAno.find(x => x.competencia === comp);
         if (m) return `<div class="mcel ${E ? "ed" : ""}" ${E ? `data-m="${m.id}" role="button" tabindex="0"` : ""}><div class="muted">${mm}</div>${chip(ST.mensalidade, m.status, { cls: "mini" })}<div>${m.valor != null ? Number(m.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : ""}</div>${m.status === "pago" && m.data ? `<div class="muted" style="font-size:10.5px">${fmtDate(m.data).slice(0, 5)}${m.forma ? " · " + esc(m.forma) : ""}</div>` : ""}</div>`;
         return `<div class="mcel"><div class="muted">${mm}</div>${E ? `<button class="btn sm ghost" data-novo="${comp}" title="Lançar ${mm}/${a}">+</button>` : "–"}</div>`; }).join("")}</div>
@@ -776,7 +779,7 @@ async function pgMensalidades(c, ano){
   const anos = [thisYear() - 1, thisYear(), thisYear() + 1, S.cfg.ano];
   const pago = rows.filter(r => r.status === "pago").reduce((a, r) => a + (+r.valor || 0), 0), tot = rows.reduce((a, r) => a + (+r.valor || 0), 0);
   const hojeComp = today().slice(0, 7) + "-01";
-  const atr = rows.filter(r => r.status === "em_atraso" || r.status === "cobrado" || (r.status === "a_receber" && r.competencia < hojeComp));
+  const atr = rows.filter(r => emAtraso(r, hojeComp));
   c.innerHTML = header("Mensalidades", `${anoSel("selAno", anos, ano)} ${isMaster() ? `<button class="btn sec" id="btHist">🕑 Histórico</button>` : ""} ${E ? `<button class="btn" id="btGerar">Gerar mensalidades</button>` : ""}`) + `
     <div class="kpis"><div class="kpi"><div class="l">Previsto ${ano}</div><div class="v">${brl(tot)}</div><div class="s">${rows.length} lançamentos</div></div>
       <div class="kpi"><div class="l">Recebido</div><div class="v">${brl(pago)}</div><div class="s">${tot ? Math.round(pago / tot * 100) : 0}% do previsto</div></div>

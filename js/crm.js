@@ -1,6 +1,6 @@
 // ===================== CRM FAG Escolas =====================
 import { getApi } from "./api.js";
-import { $, $$, esc, r2, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig } from "./util.js";
+import { $, $$, esc, r2, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js";
 import { Board, kanban, battery, popover, closePop } from "./board.js";
 import { abrirImportador } from "./importador.js";
 
@@ -814,12 +814,13 @@ function analisarProposta(r, calc, done){
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ok" data-d="aprovada">Aprovar</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button><span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`
       : `<div style="display:flex;gap:8px;margin-top:12px">${m && r.proposta_status === "aprovada" ? `<button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}<span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`}`);
   md.q("#cx").onclick = md.close;
+  const rgIn = md.q("#rgResp"); if (rgIn){ rgIn.oninput = () => rgIn.value = fmtRgDigitando(rgIn.value); rgIn.onblur = () => rgIn.value = fmtRg(rgIn.value); }
   md.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
     const st = b.dataset.d, ob = md.q("#ob").value.trim(); if (st !== "aprovada" && !ob) return toast("Escreva a mensagem para a escola.");
     const patch = { proposta_status: st, obs_fag: ob, decidido_em: new Date().toISOString(), decidido_por: S.me.nome };
     if (st === "aprovada") Object.assign(patch, { pacotes: v.ad, status: r.status === "elaboracao" ? "aceito" : r.status, valores: { base: +r.honorario, adicional: v.ad, total: v.total, ata: r.ata, scan: e.grupo === "B" && r.scan, guia: r.guia, vigencia: S.cfg.vigencia } });
     if (st === "recusada") patch.status = "recusado";
-    const rgNovo = md.q("#rgResp")?.value.trim(); if (rgNovo) patch.resp_rg = rgNovo;
+    const rgNovo = fmtRg(md.q("#rgResp")?.value || ""); if (rgNovo) patch.resp_rg = rgNovo;
     if (st === "aprovada" && !(r.resp_rg || rgNovo) && !confirm("O RG do responsável não foi informado e vai ficar em branco no contrato. Aprovar mesmo assim?")) return;
     await S.api.update("contratos", { id: r.id }, patch); audit("proposta_" + st, "contratos", r.id); md.close(); toast("Proposta " + ST.proposta[st].label.toLowerCase());
     if (st === "aprovada") await gerarContratoEscola({ ...r, ...patch }).catch(err => toast("Proposta aprovada, mas o contrato não foi gerado: " + err.message));

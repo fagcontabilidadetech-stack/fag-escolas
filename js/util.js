@@ -6,6 +6,23 @@ export const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 export const brl = n => (n == null || n === "") ? "–" : "R$ " + Number(n).toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 export const onlyDig = s => String(s || "").replace(/\D/g, "");
 export const fmtCpf = s => { const d = onlyDig(s).slice(0,11); return d.replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d{1,2})$/,"$1-$2"); };
+/* RG: aceita dígitos e o X do dígito verificador. Enquanto digita usa o padrão de SP (00.000.000-0);
+   ao sair do campo arruma qualquer tamanho (último caractere depois do traço, pontos de 3 em 3).
+   RG com letras de outros estados (ex.: MG-12.345.678) fica como foi digitado. */
+const rgLimpo = s => String(s || "").toUpperCase().replace(/[^0-9X]/g, "").replace(/X(?=.)/g, "").slice(0, 14);
+const rgOutro = s => /[A-WYZ]/i.test(String(s || ""));
+export const fmtRgDigitando = s => {
+  if (rgOutro(s)) return String(s).toUpperCase();
+  const d = rgLimpo(s);
+  if (d.length > 9) return d;
+  return d.replace(/^(\d{2})(\d)/, "$1.$2").replace(/^(\d{2}\.\d{3})(\d)/, "$1.$2").replace(/^(\d{2}\.\d{3}\.\d{3})([\dX])/, "$1-$2");
+};
+export const fmtRg = s => {
+  if (rgOutro(s)) return String(s).toUpperCase().trim();
+  const d = rgLimpo(s); if (d.length < 5) return d;
+  const corpo = d.slice(0, -1), dv = d.slice(-1);
+  return corpo.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "-" + dv;
+};
 export function cpfOk(c){ c = onlyDig(c); if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false;
   for (let t = 9; t < 11; t++){ let s = 0; for (let i = 0; i < t; i++) s += +c[i] * (t + 1 - i); if (((s * 10) % 11) % 10 !== +c[t]) return false; } return true; }
 export const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);

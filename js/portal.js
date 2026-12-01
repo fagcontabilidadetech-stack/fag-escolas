@@ -1,6 +1,6 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
 import { getApi } from "./api.js";
-import { $, $$, esc, r2, brl, fmtDate, fmtCpf, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js";
+import { $, $$, esc, r2, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
 const SERV = {
@@ -96,13 +96,15 @@ function tRenovacao(el){
   $$(".svc", el).forEach(s => { const tog = () => { if (locked) return; P.sel[s.dataset.k] = !P.sel[s.dataset.k]; savedForm(); render(); restoreForm(); };
     s.onclick = tog; s.onkeydown = e => { if (e.key === " " || e.key === "Enter"){ e.preventDefault(); tog(); } }; });
   $("#fCpf").oninput = e => e.target.value = fmtCpf(e.target.value);
+  $("#fRg").oninput = e => e.target.value = fmtRgDigitando(e.target.value);
+  $("#fRg").onblur = e => e.target.value = fmtRg(e.target.value);
   $("#btEnviar")?.addEventListener("click", enviar);
 }
 let _form = null;
 function savedForm(){ _form = Object.fromEntries(["fNome","fCpf","fRg","fCargo","fTel","fEmail","fObs"].map(id => [id, $("#" + id)?.value])); _form.ac = $("#fAceite")?.checked; }
 function restoreForm(){ if (!_form) return; for (const [id, v] of Object.entries(_form)) if (id !== "ac" && $("#" + id)) $("#" + id).value = v; if ($("#fAceite")) $("#fAceite").checked = _form.ac; _form = null; }
 async function enviar(){
-  const f = { nome: $("#fNome").value.trim(), cpf: $("#fCpf").value, rg: $("#fRg").value.trim(), cargo: $("#fCargo").value.trim(), tel: $("#fTel").value.trim(), email: $("#fEmail").value.trim(), obs: $("#fObs").value.trim() };
+  const f = { nome: $("#fNome").value.trim(), cpf: $("#fCpf").value, rg: fmtRg($("#fRg").value), cargo: $("#fCargo").value.trim(), tel: $("#fTel").value.trim(), email: $("#fEmail").value.trim(), obs: $("#fObs").value.trim() };
   const errs = [];
   if (f.nome.length < 5 || !f.nome.includes(" ")) errs.push("Informe o nome completo do responsável.");
   if (!cpfOk(f.cpf)) errs.push("CPF inválido."); if (f.rg.replace(/[^0-9A-Za-z]/g, "").length < 5) errs.push("Informe o RG do responsável."); if (onlyDig(f.tel).length < 10) errs.push("Informe um telefone com DDD.");

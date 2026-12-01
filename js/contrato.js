@@ -43,6 +43,13 @@ function dataExtenso(txt, ano){
   return `02 de janeiro de ${ano}`;
 }
 
+// data da assinatura: primeiro dia útil do ano do contrato (1º de janeiro é feriado; pula sábado e domingo)
+function primeiroDiaUtil(ano){
+  const d = new Date(+ano, 0, 2);
+  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
+  return dataExtenso(`${d.getDate()}/1/${ano}`, ano);
+}
+
 /* ---------- dados do contrato ---------- */
 export function dadosContrato(c, e, cfg){
   const mensal = +c.honorario || 0;
@@ -55,7 +62,7 @@ export function dadosContrato(c, e, cfg){
     VALOR_ANUAL_NUM: num(anual), VALOR_ANUAL_EXT: extenso(anual),
     VALOR_MENSAL_NUM: num(mensal), VALOR_MENSAL_EXT: extenso(mensal),
     VALOR_MENSAL_PACTO_NUM: num(pacote), VALOR_MENSAL_PACTO_EXT: extenso(pacote),
-    VIGENCIA_CONTRATO: vig, DATA_CONTRATO: dataExtenso(vig, c.ano),
+    VIGENCIA_CONTRATO: vig, DATA_CONTRATO: primeiroDiaUtil(c.ano),
   };
 }
 export const faltando = d => ["NOME_DOS_RESPONSAVEL", "NUMERO_RG", "NUMERO_CPF", "CNPJ"].filter(k => !String(d[k] || "").trim());

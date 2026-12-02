@@ -63,6 +63,7 @@ $("#btWaitOut").onclick = () => S.api.auth.logout();
     if (ev === "PASSWORD_RECOVERY" || (recovery && perfil)){ recovery = false; $("#vApp").classList.add("hidden"); $("#vLogin").classList.remove("hidden"); return showForm("fNewPin"); }
     if (!perfil){ S.me = null; $("#vApp").classList.add("hidden"); $("#vLogin").classList.remove("hidden"); return showForm("fLogin"); }
     if (!perfil.ativo){ $("#vApp").classList.add("hidden"); $("#vLogin").classList.remove("hidden"); return showForm("fWait"); }
+    marcarUso(true);   // entrou/recarregou: conta como uso (em todas as abas)
     S.me = perfil; $("#vLogin").classList.add("hidden"); $("#vApp").classList.remove("hidden");
     await boot();
   });
@@ -75,11 +76,21 @@ document.addEventListener("click", e => {
   const h = e.target.closest("[data-href]"); if (h) location.hash = h.dataset.href;
 });
 
-// segurança: encerra a sessão depois de 30 minutos sem uso
-const INATIVO_MIN = 30; let ultimoUso = Date.now();
-["click", "keydown", "touchstart", "scroll", "mousemove"].forEach(ev => addEventListener(ev, () => ultimoUso = Date.now(), { passive: true, capture: true }));
+// segurança: encerra a sessão depois de 45 minutos sem uso.
+// O "último uso" é compartilhado entre as abas abertas do CRM (localStorage): uma aba esquecida
+// não derruba a sessão de quem está usando outra aba.
+const INATIVO_MIN = 45, CH_USO = "fag_crm_ultimo_uso";
+let ultimoUso = Date.now(), gravadoEm = 0;
+const usoGlobal = () => { try { return +localStorage.getItem(CH_USO) || 0; } catch { return 0; } };
+function marcarUso(forcar){
+  ultimoUso = Date.now();
+  if (forcar || ultimoUso - gravadoEm > 10000){ gravadoEm = ultimoUso; try { localStorage.setItem(CH_USO, String(ultimoUso)); } catch {} }
+}
+["click", "keydown", "touchstart", "scroll", "mousemove", "wheel", "input"].forEach(ev => addEventListener(ev, () => marcarUso(), { passive: true, capture: true }));
 async function checarInatividade(){
-  if (!S.me || Date.now() - ultimoUso < INATIVO_MIN * 60000) return;
+  if (!S.me) return;
+  const ult = Math.max(ultimoUso, usoGlobal());
+  if (Date.now() - ult < INATIVO_MIN * 60000) return;
   await S.api.auth.logout().catch(() => {});
   $("#lErr").textContent = `Por segurança, a sessão foi encerrada após ${INATIVO_MIN} minutos sem uso. Entre novamente.`;
 }

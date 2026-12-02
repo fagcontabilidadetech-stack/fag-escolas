@@ -39,7 +39,7 @@ async function supabaseApi(){
     auth: {
       async login(email, pin){ chk(await sb.auth.signInWithPassword({ email: email.trim().toLowerCase(), password: pin })); },
       async signup(nome, email, pin){ chk(await sb.auth.signUp({ email: email.trim().toLowerCase(), password: pin, options: { data: { nome }, emailRedirectTo: location.origin + location.pathname } })); },
-      async logout(){ await sb.auth.signOut(); },
+      async logout(){ await sb.auth.signOut({ scope: "local" }); },   // só este navegador (não derruba celular/outros computadores)
       async resetPin(email){ chk(await sb.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: location.origin + location.pathname + "#novo-pin" })); },
       async setPin(pin){ chk(await sb.auth.updateUser({ password: pin })); },
       onChange(cb){

@@ -52,12 +52,14 @@ function primeiroDiaUtil(ano){
 
 /* ---------- dados do contrato ---------- */
 export function dadosContrato(c, e, cfg){
-  const mensal = +c.honorario || 0;
-  const pacote = +(c.pacotes ?? c.valores?.adicional ?? 0) || 0;
+  // 4.2: valor mensal = base + pacote (o que a escola paga); 4.2.2: só o pacote (R$ 0,00 quando não tem)
+  const pacote = Math.round((+(c.pacotes ?? c.valores?.adicional ?? 0) || 0) * 100) / 100;
+  const mensal = Math.round(((+c.honorario || 0) + pacote) * 100) / 100;
   const anual = Math.round(mensal * 12 * 100) / 100;
+  const nome = String(e.nome || "").trim();
   const vig = c.valores?.vigencia || cfg?.vigencia || `01/01/${c.ano}`;
   return {
-    ANO_CONTRATO: String(c.ano), NOME_DA_ESCOLA: e.nome || "", CNPJ: e.cnpj || "",
+    ANO_CONTRATO: String(c.ano), NOME_DA_ESCOLA: /^APM/i.test(nome) ? nome : (nome ? "APM " + nome : ""), CNPJ: e.cnpj || "",
     NOME_DOS_RESPONSAVEL: c.resp_nome || "", NUMERO_RG: c.resp_rg || "", NUMERO_CPF: c.resp_cpf || "",
     VALOR_ANUAL_NUM: num(anual), VALOR_ANUAL_EXT: extenso(anual),
     VALOR_MENSAL_NUM: num(mensal), VALOR_MENSAL_EXT: extenso(mensal),
@@ -76,7 +78,23 @@ export async function preencherDocx(modeloBuf, dados){
   zip.file("word/document.xml", juntarRuns(xml).replace(/São Paulo, \d{1,2} de [a-zç]+ de \d{4}\./, "São Paulo, {{DATA_CONTRATO}}."));
   const doc = new Docxtemplater(zip, { delimiters: { start: "{{", end: "}}" }, paragraphLoop: true, linebreaks: true, nullGetter: () => "" });
   doc.render(dados);
-  return doc.getZip().generate({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+  const z = doc.getZip();
+  z.file("word/document.xml", compactarVazios(z.file("word/document.xml").asText()));
+  return z.generate({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
+
+/* ---------- tira excesso de linhas em branco (no máximo 2 seguidas; nenhuma no fim) ---------- */
+function compactarVazios(xml){
+  const vazio = p => !/<w:t[ >][^<]*\S/.test(p) && !/<w:drawing|<w:pict|w:type="page"|<w:sectPr/.test(p);
+  let seguidos = 0;
+  xml = xml.replace(/<w:p[ >](?:(?!<w:p[ >]).)*?<\/w:p>/gs, p => {
+    if (!vazio(p)){ seguidos = 0; return p; }
+    seguidos++; return seguidos > 2 ? "" : p;
+  });
+  // linhas vazias logo antes do fim do corpo
+  let ant;
+  do { ant = xml; xml = xml.replace(/<w:p[ >](?:(?!<w:p[ >]).)*?<\/w:p>(\s*<w:sectPr)/s, (m, fim) => vazio(m) ? fim : m); } while (xml !== ant);
+  return xml;
 }
 
 /* ---------- junta pedaços de texto com a mesma formatação (o Word guarda palavras picadas) ---------- */
@@ -268,7 +286,12 @@ function docxParaDefinicao(zip){
   const txt = n => JSON.stringify(n.text ?? n.columns ?? "");
   let ini = conteudo.findIndex(n => /assinam o presente|por estarem justos/i.test(txt(n)));
   if (ini < 0) ini = conteudo.findIndex(n => /S[ãa]o Paulo, \d/.test(txt(n)));
-  if (ini > 0){ const bloco = conteudo.splice(ini); conteudo.push({ stack: bloco, unbreakable: true }); }
+  if (ini > 0){
+    const bloco = conteudo.splice(ini);
+    const t = bloco.findIndex(n => /Testemunhas/i.test(txt(n)));
+    if (t > 0){ conteudo.push({ stack: bloco.slice(0, t), unbreakable: true }, { stack: bloco.slice(t), unbreakable: true }); }
+    else conteudo.push({ stack: bloco, unbreakable: true });
+  }
 
   return {
     pageSize: { width: largura, height: altura }, pageMargins: margens,

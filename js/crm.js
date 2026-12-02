@@ -462,8 +462,15 @@ async function fContratos(fb, e, again){
     <div class="small">Mensalidade base: <b>${brl(x.honorario)}</b>${x.pacotes ? ` · Pacote: <b>${brl(x.pacotes)}</b> · Total: <b>${brl(r2(+x.honorario + +x.pacotes))}</b>` : ""}
     ${priv[x.id]?.honorario_ant ? ` · <span class="muted">Ano anterior: ${brl(priv[x.id].honorario_ant)}</span>` : ""}</div>
     ${x.resp_nome ? `<div class="small muted">Responsável: ${esc(x.resp_nome)} · CPF ${esc(x.resp_cpf || "")} · ${esc(x.resp_email || "")} · ${esc(x.resp_tel || "")}</div>` : ""}
+    ${E && (x.ano >= S.cfg.ano - 1 || (x.arquivos || []).some(a => a.path)) ? `<div style="margin-top:8px"><label class="btn sec sm" style="cursor:pointer">⬆ Enviar contrato assinado (PDF)<input type="file" accept="application/pdf,.pdf" data-assin="${x.id}" hidden></label> <span class="small muted">substitui o PDF anterior</span></div>` : ""}
     ${(x.arquivos || []).length ? `<div class="small" style="margin-top:6px">${x.arquivos.map(a => a.path ? `<a href="#" data-cpath="${esc(a.path)}">📎 ${esc(a.nome)}</a>` : `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener">📎 ${esc(a.nome)}</a>`).join(" · ")}</div>` : ""}</div>`).join("") || `<div class="card muted">Nenhum contrato.</div>`);
   $$("[data-cpath]", fb).forEach(a => a.onclick = async ev => { ev.preventDefault(); window.open(await S.api.files.url(a.dataset.cpath), "_blank"); });
+  $$("[data-assin]", fb).forEach(inp => inp.onchange = async () => {
+    const f = inp.files[0]; inp.value = ""; if (!f) return;
+    const c = cs.find(x => x.id === inp.dataset.assin);
+    try { toast("Enviando…"); const m = await enviarContratoAssinado(c, f, e); toast(m.status ? "Contrato assinado salvo · status: Assinado FAG" : "Contrato assinado salvo"); again(); }
+    catch (er){ toast("Não foi possível: " + er.message); }
+  });
   if (E) $$("[data-cst]", fb).forEach(el => el.onclick = () => escolherStatus(el, ST.contrato, async v => {
     await S.api.update("contratos", { id: el.dataset.cst }, { status: v }); audit("status_contrato", "contratos", el.dataset.cst, { status: v }); toast("Contrato atualizado"); again(); }));
 }
@@ -566,6 +573,29 @@ async function bufModelo(){
   return r.arrayBuffer();
 }
 const baixarBlob = (blob, nome) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nome; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); };
+// apaga um arquivo do contrato (arquivo guardado + registro em Arquivos da escola)
+async function apagarArquivoContrato(path){
+  try { await S.api.files.remove(path); } catch {}
+  try { await S.api.remove("escola_arquivos", { path }); } catch {}
+}
+const ehGerado = a => a.path && /\/contrato_\d{4}_\d+\.(pdf|docx)$/.test(a.path);
+
+// sobe o contrato assinado: substitui o PDF anterior (gerado ou assinado antes); o Word gerado fica guardado
+async function enviarContratoAssinado(c, f, e){
+  if (!/\.pdf$/i.test(f.name)) throw new Error("Envie o contrato assinado em PDF.");
+  const ts = Date.now(), nome = `Contrato ${c.ano} assinado - ${e.nome}.pdf`, path = `${c.escola_id}/contrato_${c.ano}_assinado_${ts}.pdf`;
+  await S.api.files.upload(path, new File([f], nome, { type: "application/pdf" }));
+  await S.api.insert("escola_arquivos", { escola_id: c.escola_id, categoria: "Contrato", ano: c.ano, descricao: `Contrato ${c.ano} assinado`, nome, path, tipo: "application/pdf", tamanho: f.size, enviado_por: S.me.nome }).catch(() => {});
+  const antigos = (c.arquivos || []).filter(a => a.path && /\.pdf$/i.test(a.path));
+  const ficam = (c.arquivos || []).filter(a => !antigos.includes(a));
+  const mud = { arquivos: [{ nome, path }, ...ficam] };
+  if (["elaboracao", "aceito", null, undefined, ""].includes(c.status)) mud.status = "assinado_fag";
+  await S.api.update("contratos", { id: c.id }, mud);
+  for (const a of antigos) await apagarArquivoContrato(a.path);
+  audit("contrato_assinado", "contratos", c.id, { arquivo: nome, substituiu: antigos.map(a => a.nome) });
+  return mud;
+}
+
 async function gerarContratoEscola(c){
   const e = S.esc[c.escola_id]; if (!e) throw new Error("escola não encontrada");
   toast("Gerando o contrato…");
@@ -579,7 +609,10 @@ async function gerarContratoEscola(c){
     await S.api.insert("escola_arquivos", { escola_id: c.escola_id, categoria: "Contrato", ano: c.ano, descricao: `Contrato ${c.ano} gerado na aprovação da proposta (${ext.toUpperCase()})`, nome, path, tipo, tamanho: blob.size, enviado_por: S.me.nome }).catch(() => {});
     arqs.push({ nome, path });
   }
-  await S.api.update("contratos", { id: c.id }, { arquivos: [...(c.arquivos || []).filter(a => !a.path), ...arqs] });
+  const velhos = (c.arquivos || []).filter(ehGerado);
+  await S.api.update("contratos", { id: c.id }, { arquivos: [...arqs, ...(c.arquivos || []).filter(a => !ehGerado(a))] });
+  for (const a of velhos) await apagarArquivoContrato(a.path);   // contrato gerado de novo substitui o anterior
+  c.arquivos = [...arqs, ...(c.arquivos || []).filter(a => !ehGerado(a))];
   audit("gerar_contrato", "contratos", c.id, { arquivos: arqs.map(a => a.nome) });
   baixarBlob(g.pdf, `${g.base}.pdf`);
   toast(falta.length ? `Contrato gerado, mas sem: ${falta.map(k => ({ NOME_DOS_RESPONSAVEL: "nome do responsável", NUMERO_RG: "RG", NUMERO_CPF: "CPF", CNPJ: "CNPJ" })[k]).join(", ")}` : "Contrato gerado e salvo nos Arquivos da escola");

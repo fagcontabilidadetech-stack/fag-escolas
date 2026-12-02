@@ -57,7 +57,9 @@ export function dadosContrato(c, e, cfg){
   const mensal = Math.round(((+c.honorario || 0) + pacote) * 100) / 100;
   const anual = Math.round(mensal * 12 * 100) / 100;
   const nome = String(e.nome || "").trim();
-  const vig = c.valores?.vigencia || cfg?.vigencia || `01/01/${c.ano}`;
+  // cláusula 5.1 diz "a partir de ... por prazo indeterminado": usa só a data de início
+  const vigTxt = c.valores?.vigencia || cfg?.vigencia || "";
+  const vig = (String(vigTxt).match(/\d{1,2}\/\d{1,2}\/\d{4}/) || [`01/01/${c.ano}`])[0];
   return {
     ANO_CONTRATO: String(c.ano), NOME_DA_ESCOLA: /^APM/i.test(nome) ? nome : (nome ? "APM " + nome : ""), CNPJ: e.cnpj || "",
     NOME_DOS_RESPONSAVEL: c.resp_nome || "", NUMERO_RG: c.resp_rg || "", NUMERO_CPF: c.resp_cpf || "",

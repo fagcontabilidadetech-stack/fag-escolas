@@ -61,11 +61,13 @@ $("#btWaitOut").onclick = () => S.api.auth.logout();
   let recovery = /type=recovery|novo-pin/.test(location.hash);
   S.api.auth.onChange(async (perfil, ev) => {
     if (ev === "PASSWORD_RECOVERY" || (recovery && perfil)){ recovery = false; $("#vApp").classList.add("hidden"); $("#vLogin").classList.remove("hidden"); return showForm("fNewPin"); }
-    if (!perfil){ S.me = null; $("#vApp").classList.add("hidden"); $("#vLogin").classList.remove("hidden"); return showForm("fLogin"); }
+    if (!perfil){ S.me = null; S.booted = false; $("#vApp").classList.add("hidden"); $("#vLogin").classList.remove("hidden"); return showForm("fLogin"); }
     if (!perfil.ativo){ $("#vApp").classList.add("hidden"); $("#vLogin").classList.remove("hidden"); return showForm("fWait"); }
     marcarUso(true);   // entrou/recarregou: conta como uso (em todas as abas)
+    const jaAberto = S.booted && S.me && S.me.id === perfil.id;
     S.me = perfil; $("#vLogin").classList.add("hidden"); $("#vApp").classList.remove("hidden");
-    await boot();
+    if (jaAberto) return;   // mesma pessoa: não refaz a tela
+    S.booted = true; await boot();
   });
 })();
 

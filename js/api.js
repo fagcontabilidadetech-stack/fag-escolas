@@ -45,7 +45,16 @@ async function supabaseApi(){
       onChange(cb){
         const load = async (session, ev) => {
           if (!session){ perfil = null; return cb(null, ev); }
-          const { data } = await sb.from("perfis").select("*").eq("id", session.user.id).maybeSingle();
+          // o Supabase avisa "SIGNED_IN" de novo quando a aba volta ao foco ou outra aba renova a sessão:
+          // se é a mesma pessoa já carregada, não recarrega a tela (era o "pisca e volta pro painel")
+          if (perfil && perfil.id === session.user.id && ev !== "INITIAL" && ev !== "USER_UPDATED") return;
+          let data = null, erro = null;
+          for (let t = 0; t < 3; t++){
+            const r = await sb.from("perfis").select("*").eq("id", session.user.id).maybeSingle();
+            data = r.data; erro = r.error; if (!erro) break;
+            await new Promise(ok => setTimeout(ok, 1500 * (t + 1)));
+          }
+          if (erro){ if (perfil && perfil.id === session.user.id) return; }   // falha de rede: mantém quem já estava logado
           perfil = data; cb(data || { id: session.user.id, email: session.user.email, ativo: false }, ev);
         };
         sb.auth.getSession().then(({ data }) => load(data.session, "INITIAL"));

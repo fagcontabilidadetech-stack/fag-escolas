@@ -352,6 +352,61 @@ async function pgEscolas(c){
   });
   if ($("#btNova")) $("#btNova").onclick = () => editarEscola(null, () => { b.rows = S.escolas; });
 }
+/* =============== MENSAGENS PRONTAS PARA WHATSAPP (envio manual) =============== */
+const ASS = "\n\n_FAG Serviços Contábeis_";
+const acessoTxt = e => e.chave ? `\n\n👉 Acesse o Portal da Escola:\n${linkEscola(e.chave)}\nChave de acesso: *${fmtKey(e.chave)}*` : "";
+async function contratoDoAno(escolaId, ano = S.cfg.ano){ return (await S.api.select("contratos", { eq: { escola_id: escolaId, ano } }).catch(() => []))[0] || null; }
+function foneWhats(t){ const d = onlyDig(t || ""); if (d.length === 10 || d.length === 11) return d.length === 11 && d[2] === "9" ? "55" + d : ""; if (/^55\d{11}$/.test(d)) return d; return ""; }
+
+// janela com a mensagem: dá para editar, copiar ou abrir direto no WhatsApp
+async function mensagemWhats(titulo, texto, escolaId){
+  const ct = escolaId ? await contratoDoAno(escolaId) : null;
+  const tel = foneWhats(ct?.resp_tel);
+  const md = modal(`<h2>💬 ${esc(titulo)}</h2>
+    <p class="small muted" style="margin-top:-4px">Confira, ajuste se quiser e envie pelo WhatsApp da equipe.${tel ? ` Celular do responsável (renovação): <b>${esc(ct.resp_tel)}</b>${ct.resp_nome ? " · " + esc(ct.resp_nome) : ""}.` : ""}</p>
+    <textarea class="in" id="wmsg" rows="13" style="font-size:14px;line-height:1.45">${esc(texto)}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn" id="wcp">📋 Copiar mensagem</button>
+      ${tel ? `<button class="btn ok" id="wab">Abrir no WhatsApp do responsável</button>` : ""}
+      <button class="btn sec" id="wab2">Abrir no WhatsApp (escolher contato)</button>
+      <button class="btn sec" id="wcx">Fechar</button></div>`, { wide: true });
+  const txt = () => md.q("#wmsg").value;
+  md.q("#wcx").onclick = md.close;
+  md.q("#wcp").onclick = async () => { try { await navigator.clipboard.writeText(txt()); toast("Mensagem copiada — é só colar no WhatsApp"); } catch { md.q("#wmsg").select(); document.execCommand("copy"); toast("Mensagem copiada"); } };
+  md.q("#wab")?.addEventListener("click", () => window.open(`https://wa.me/${tel}?text=${encodeURIComponent(txt())}`, "_blank", "noopener"));
+  md.q("#wab2").onclick = () => window.open(`https://wa.me/?text=${encodeURIComponent(txt())}`, "_blank", "noopener");
+}
+
+// renovação disponível (escola ainda não respondeu)
+async function msgRenovacao(e){
+  const ct = await contratoDoAno(e.id);
+  const t = `Olá! Aqui é a FAG Serviços Contábeis. 😊\n\nA *Renovação do Contrato ${S.cfg.ano}* da *${e.nome}* já está disponível no Portal da Escola.\n\n${ct?.honorario ? `Mensalidade ${S.cfg.ano}: *${brl(ct.honorario)}* (antes da personalização).\n\n` : ""}É só acessar, conferir o valor, escolher os serviços do *Pacote Plus* (opcional), preencher os dados do responsável pela APM e enviar a proposta.${acessoTxt(e)}\n\nQualquer dúvida, estamos à disposição!${ASS}`;
+  return mensagemWhats("Renovação disponível", t, e.id);
+}
+// contrato disponível para assinatura da APM
+async function msgContrato(e, ct){
+  ct ||= await contratoDoAno(e.id);
+  const base = +ct?.honorario || 0, pac = +(ct?.pacotes ?? ct?.valores?.adicional ?? 0) || 0, tot = r2(base + pac);
+  const valor = ct ? `\n\nMensalidade ${ct.ano}: *${brl(tot)}*${pac ? ` (base ${brl(base)} + Pacote Plus ${brl(pac)})` : ""}.` : "";
+  const t = `Olá! Aqui é a FAG Serviços Contábeis. 😊\n\nO *Contrato ${ct?.ano || S.cfg.ano}* da *APM ${e.nome}* está disponível para assinatura.${valor}\n\nNo portal, abra a aba *Contrato ${ct?.ano || S.cfg.ano}*, baixe o contrato, assine e devolva por lá mesmo (botão *Enviar contrato assinado*) — ou, se preferir, por e-mail ou WhatsApp.${acessoTxt(e)}\n\nObrigado pela parceria!${ASS}`;
+  return mensagemWhats("Contrato disponível", t, e.id);
+}
+// pendência lançada pela FAG
+function msgPendencia(e, t){
+  const anx = (t.arquivos || []).length;
+  const txt = `Olá! Aqui é a FAG Serviços Contábeis. 😊\n\nLançamos uma pendência para a *${e.nome}* no Portal da Escola:\n\n📌 *${t.titulo}*${t.descricao ? `\n${t.descricao}` : ""}${t.prazo ? `\n⏰ Prazo: *${fmtDate(t.prazo)}*` : ""}${anx ? `\n📎 ${anx === 1 ? "Tem 1 arquivo anexado" : `Tem ${anx} arquivos anexados`} para baixar.` : ""}\n\nPelo portal você pode responder e enviar os arquivos (fotos, PDF etc.).${acessoTxt(e)}${ASS}`;
+  return mensagemWhats("Aviso de pendência", txt, e.id);
+}
+// mensalidades em atraso (sem link)
+async function msgCobranca(e){
+  const hojeComp = today().slice(0, 7) + "-01";
+  const ms = (await S.api.select("mensalidades", { eq: { escola_id: e.id }, order: ["competencia"] })).filter(m => emAtraso(m, hojeComp));
+  if (!ms.length) return toast("Esta escola não tem mensalidade em atraso.");
+  const tot = ms.reduce((a, m) => a + (+m.valor || 0), 0);
+  const t = `Olá! Aqui é a FAG Serviços Contábeis.\n\n${ms.length === 1 ? "Consta em aberto a mensalidade" : "Constam em aberto as mensalidades"} da *${e.nome}*:\n\n${ms.map(m => `• ${compLabel(m.competencia)} — ${brl(m.valor)}`).join("\n")}\n\n*Total: ${brl(tot)}*\n\nSe já foi pago, por favor nos envie o comprovante para darmos baixa. Se precisar do boleto ou de outra forma de pagamento, é só avisar.\n\nObrigado!${ASS}`;
+  return mensagemWhats("Aviso de mensalidade em atraso", t, e.id);
+}
+
 async function copiarLink(e){
   const txt = `Olá! Este é o acesso da ${e.nome} ao portal da FAG Escolas (renovação de contrato, mensalidades, pendências e solicitações):\n${linkEscola(e.chave)}\nChave de acesso: ${fmtKey(e.chave)}`;
   try { await navigator.clipboard.writeText(txt); toast("Mensagem com link copiada"); } catch { prompt("Copie:", txt); }
@@ -463,13 +518,15 @@ async function fContratos(fb, e, again){
     <div class="small">Mensalidade base: <b>${brl(x.honorario)}</b>${x.pacotes ? ` · Pacote: <b>${brl(x.pacotes)}</b> · Total: <b>${brl(r2(+x.honorario + +x.pacotes))}</b>` : ""}
     ${priv[x.id]?.honorario_ant ? ` · <span class="muted">Ano anterior: ${brl(priv[x.id].honorario_ant)}</span>` : ""}</div>
     ${x.resp_nome ? `<div class="small muted">Responsável: ${esc(x.resp_nome)} · CPF ${esc(x.resp_cpf || "")} · ${esc(x.resp_email || "")} · ${esc(x.resp_tel || "")}</div>` : ""}
-    ${E && (x.ano >= S.cfg.ano - 1 || (x.arquivos || []).some(a => a.path)) ? `<div style="margin-top:8px"><label class="btn sec sm" style="cursor:pointer">⬆ Enviar contrato assinado (PDF)<input type="file" accept="application/pdf,.pdf" data-assin="${x.id}" hidden></label> <span class="small muted">substitui o PDF anterior</span></div>` : ""}
+    ${E && (x.ano >= S.cfg.ano - 1 || (x.arquivos || []).some(a => a.path)) ? `<div style="margin-top:8px"><label class="btn sec sm" style="cursor:pointer">⬆ Enviar contrato assinado (PDF)<input type="file" accept="application/pdf,.pdf" data-assin="${x.id}" hidden></label> <span class="small muted">substitui o PDF anterior</span>${x.proposta_status === "aprovada" ? ` <button class="btn sec sm" data-wct="${x.id}">💬 Mensagem: contrato disponível</button>` : ""}</div>` : ""}
     ${(x.arquivos || []).length ? `<div class="small" style="margin-top:6px">${x.arquivos.map(a => a.path ? `<a href="#" data-cpath="${esc(a.path)}">📎 ${esc(a.nome)}</a>` : `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener">📎 ${esc(a.nome)}</a>`).join(" · ")}</div>` : ""}</div>`).join("") || `<div class="card muted">Nenhum contrato.</div>`);
   $$("[data-cpath]", fb).forEach(a => a.onclick = async ev => { ev.preventDefault(); window.open(await S.api.files.url(a.dataset.cpath), "_blank"); });
+  $$("[data-wct]", fb).forEach(b => b.onclick = () => msgContrato(e, cs.find(x => x.id === b.dataset.wct)));
   $$("[data-assin]", fb).forEach(inp => inp.onchange = async () => {
     const f = inp.files[0]; inp.value = ""; if (!f) return;
     const c = cs.find(x => x.id === inp.dataset.assin);
-    try { toast("Enviando…"); const m = await enviarContratoAssinado(c, f, e); toast(m.status ? "Contrato assinado salvo · status: Assinado FAG" : "Contrato assinado salvo"); again(); }
+    try { toast("Enviando…"); const m = await enviarContratoAssinado(c, f, e); toast(m.status ? "Contrato assinado salvo · status: Assinado FAG" : "Contrato assinado salvo"); again();
+      if (c.proposta_status === "aprovada") msgContrato(e, { ...c, ...m }); }
     catch (er){ toast("Não foi possível: " + er.message); }
   });
   if (E) $$("[data-cst]", fb).forEach(el => el.onclick = () => escolherStatus(el, ST.contrato, async v => {
@@ -488,7 +545,9 @@ async function fMens(fb, e, again){
   const ms = await S.api.select("mensalidades", { eq: { escola_id: e.id }, order: ["competencia"] });
   const anos = [...new Set([...ms.map(m => m.competencia.slice(0, 4)), ...(E ? [String(thisYear())] : [])])].sort().reverse();
   const hojeComp = today().slice(0, 7) + "-01";
-  fb.innerHTML = (E ? `<p class="small muted" style="margin-top:0">Toque no mês para <b>dar baixa</b> ou alterar. Mês sem lançamento: toque em <b>+</b> para criar.</p>` : "") +
+  const atrasadas = ms.filter(m => emAtraso(m, hojeComp));
+  fb.innerHTML = (atrasadas.length ? `<div class="notice warn small" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span>${atrasadas.length} mensalidade(s) em atraso · <b>${brl(atrasadas.reduce((a, m) => a + (+m.valor || 0), 0))}</b></span><button class="btn sm" id="waCob">💬 Mensagem de cobrança</button></div>` : "") +
+    (E ? `<p class="small muted" style="margin-top:0">Toque no mês para <b>dar baixa</b> ou alterar. Mês sem lançamento: toque em <b>+</b> para criar.</p>` : "") +
     (anos.map(a => { const doAno = ms.filter(m => m.competencia.startsWith(a));
       const pago = doAno.filter(m => m.status === "pago").reduce((s, m) => s + (+m.valor || 0), 0);
       const aberto = doAno.filter(m => emAtraso(m, hojeComp)).reduce((s, m) => s + (+m.valor || 0), 0);
@@ -497,6 +556,7 @@ async function fMens(fb, e, again){
         return `<div class="mcel"><div class="muted">${mm}</div>${E ? `<button class="btn sm ghost" data-novo="${comp}" title="Lançar ${mm}/${a}">+</button>` : "–"}</div>`; }).join("")}</div>
         <div class="small muted" style="margin-top:8px">Pago no ano: <b>${brl(pago)}</b>${aberto ? ` · Em atraso: <b style="color:var(--bad)">${brl(aberto)}</b>` : ""}</div></div>`; }).join("") || `<div class="card muted">Sem mensalidades lançadas.</div>`);
   await carregarTravasMod("mensalidades");
+  fb.querySelector("#waCob")?.addEventListener("click", () => msgCobranca(e));
   $$("[data-m]", fb).forEach(el => { const abrir = () => editarMensalidade(ms.find(m => m.id === el.dataset.m), e, again); el.onclick = abrir; el.onkeydown = ev => { if (ev.key === "Enter") abrir(); }; });
   $$("[data-novo]", fb).forEach(el => el.onclick = () => editarMensalidade({ escola_id: e.id, competencia: el.dataset.novo, valor: vigente(e), status: "a_receber" }, e, again));
 }
@@ -845,11 +905,15 @@ async function pgRenovacao(c){
       { key: "pacote", label: "Pacote escolhido", type: "custom", width: 150, fget: r => r.proposta_status === "pendente" ? "" : ["ata","scan","guia"].filter(k => r[k] && (k !== "scan" || r._grupo === "B")).map(k => ({ ata: "ATA", scan: "Escaneamento", guia: "Guias" })[k]).join(", "), render: r => r.proposta_status === "pendente" ? "" : ["ata","scan","guia"].filter(k => r[k] && (k !== "scan" || r._grupo === "B")).map(k => `<span class="tag">${{ ata: "ATA", scan: "Escan.", guia: "Guias" }[k]}</span>`).join("") || `<span class="muted small">nenhum</span>` },
       { key: "_total", label: "Total c/ pacote", type: "money", width: 120 },
       { key: "status", label: "Contrato", type: "status", dict: ST.contrato, width: 130, editable: E },
-      { key: "acoes", label: "", type: "custom", width: 160, render: r => `${r.proposta_status !== "pendente" ? `<button class="btn sm" data-an="${r.id}">${isMaster() && r.proposta_status === "enviada" ? "Analisar" : "Ver"}</button>` : ""} ${S.esc[r.escola_id]?.chave ? `<a class="btn sm sec" href="${linkEscola(S.esc[r.escola_id].chave)}" target="_blank" rel="noopener">Preencher</a>` : ""}` },
+      { key: "acoes", label: "", type: "custom", width: 160, render: r => `${r.proposta_status !== "pendente" ? `<button class="btn sm" data-an="${r.id}">${isMaster() && r.proposta_status === "enviada" ? "Analisar" : "Ver"}</button>` : ""} ${S.esc[r.escola_id]?.chave ? `<a class="btn sm sec" href="${linkEscola(S.esc[r.escola_id].chave)}" target="_blank" rel="noopener">Preencher</a>` : ""} ${r.proposta_status === "pendente" || r.proposta_status === "aprovada" ? `<button class="btn sm sec" data-wa="${r.id}" title="${r.proposta_status === "aprovada" ? "Mensagem: contrato disponível" : "Mensagem: renovação disponível"}">💬</button>` : ""}` },
     ],
     onOpen: r => fichaEscola(r.escola_id, "contratos"),
     onEdit: async (r, key, v) => { await S.api.update("contratos", { id: r.id }, { [key]: v }); if (key === "honorario" && r._total != null) r._total = calc(r).total; },
-    afterRender: el => $$("[data-an]", el).forEach(b => b.onclick = () => analisarProposta(rows.find(r => r.id === b.dataset.an), calc, () => pgRenovacao(c))),
+    afterRender: el => {
+      $$("[data-an]", el).forEach(b => b.onclick = () => analisarProposta(rows.find(r => r.id === b.dataset.an), calc, () => pgRenovacao(c)));
+      $$("[data-wa]", el).forEach(b => b.onclick = ev => { ev.stopPropagation(); const r = rows.find(x => x.id === b.dataset.wa), e = S.esc[r.escola_id];
+        r.proposta_status === "aprovada" ? msgContrato(e, r) : msgRenovacao(e); });
+    },
   });
   $("#btKeys").onclick = async () => { const X = await xlsx(); writeX(X, S.escolas.filter(e => e.situacao === "ativa").map(e => ({ Escola: e.nome, CNPJ: e.cnpj, Grupo: e.grupo, Chave: fmtKey(e.chave), Link: e.chave ? linkEscola(e.chave) : "" })), "Chaves", `chaves_escolas.xlsx`); };
   if ($("#btExp")) $("#btExp").onclick = async () => {
@@ -866,7 +930,7 @@ function analisarProposta(r, calc, done){
     <table class="list" style="width:100%">${linhas.map(([l, x]) => `<tr><td style="padding:6px 0">${l}</td><td style="text-align:right"><b>${brl(x)}</b></td></tr>`).join("")}<tr><td style="padding:8px 0;font-size:16px"><b>Total</b></td><td style="text-align:right;font-size:18px"><b>${brl(v.total)}</b></td></tr></table>
     <div class="small"><b>${esc(r.resp_nome || "")}</b> · CPF ${esc(r.resp_cpf || "")} · RG ${esc(r.resp_rg || "—")} ${r.resp_cargo ? "· " + esc(r.resp_cargo) : ""}<br>${esc(r.resp_tel || "")} · ${esc(r.resp_email || "")}</div>
     ${m && r.proposta_status !== "aprovada" && !r.resp_rg ? `<div class="field" style="margin-top:10px"><label class="f">RG do responsável (vai no contrato) — a escola não informou</label><input class="in" id="rgResp" maxlength="20" placeholder="00.000.000-0"></div>` : ""}
-    ${r.proposta_status === "aprovada" && m ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sec sm" id="gerCtr">📄 Gerar contrato (PDF e Word)</button>${(r.arquivos || []).filter(a => a.path).map(a => `<button class="btn sec sm" data-cpath="${esc(a.path)}">⬇ ${esc(a.nome)}</button>`).join("")}</div>` : ""}
+    ${r.proposta_status === "aprovada" && m ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sec sm" id="gerCtr">📄 Gerar contrato (PDF e Word)</button><button class="btn sec sm" id="waCtr">💬 Mensagem: contrato disponível</button>${(r.arquivos || []).filter(a => a.path).map(a => `<button class="btn sec sm" data-cpath="${esc(a.path)}">⬇ ${esc(a.nome)}</button>`).join("")}</div>` : ""}
     ${r.obs_escola ? `<div class="notice info small"><b>Observação da escola:</b> ${esc(r.obs_escola)}</div>` : ""}
     <div class="small muted">Enviada em ${fmtDate(r.enviada_em)} por ${esc(r.enviada_por || "escola")}${r.decidido_em ? ` · decisão em ${fmtDate(r.decidido_em)} por ${esc(r.decidido_por || "")}` : ""}</div>
     ${m && r.proposta_status !== "aprovada" ? `<div class="field" style="margin-top:12px"><label class="f">Mensagem para a escola (obrigatória para ajuste ou recusa)</label><textarea class="in" id="ob" rows="2">${esc(r.obs_fag || "")}</textarea></div>
@@ -884,6 +948,7 @@ function analisarProposta(r, calc, done){
     await S.api.update("contratos", { id: r.id }, patch); audit("proposta_" + st, "contratos", r.id); md.close(); toast("Proposta " + ST.proposta[st].label.toLowerCase());
     if (st === "aprovada") await gerarContratoEscola({ ...r, ...patch }).catch(err => toast("Proposta aprovada, mas o contrato não foi gerado: " + err.message));
     done(); });
+  md.q("#waCtr")?.addEventListener("click", () => msgContrato(e, r));
   md.q("#gerCtr")?.addEventListener("click", async () => { md.close(); await gerarContratoEscola(r).catch(err => toast("Erro ao gerar: " + err.message)); done(); });
   md.querySelectorAll("[data-cpath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.cpath), "_blank"));
   md.q("#zerar")?.addEventListener("click", async () => {
@@ -1130,13 +1195,14 @@ async function abrirTarefa(t, done, modo){
         ${outros.some(n => !sel.has(n)) ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Outros nomes (vindos do monday)</summary><div class="pessoas" style="margin-top:6px">${outros.filter(n => !sel.has(n)).map(pill).join("")}</div></details>` : ""}</div>`; })()}
     ${(t.arquivos || []).length ? `<div class="field"><label class="f">Anexos</label>${linksAnexos(t.arquivos)}</div>` : ""}
     ${edita("tarefas") ? `<div class="field"><label class="f">${(t.arquivos || []).length ? "Anexar mais arquivos" : "Anexar arquivos"}${apm ? " <span class='muted small'>(a escola consegue baixar)</span>" : ""}</label><input type="file" id="tf" class="in" multiple></div>` : ""}
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${edita("tarefas") ? `<button class="btn" id="ok">Salvar</button>` : `<span class="small muted">Você tem acesso só para ver.</span>`}<button class="btn sec" id="cx">Fechar</button>${!nova && isMaster() ? `<span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${edita("tarefas") ? `<button class="btn" id="ok">Salvar</button>` : `<span class="small muted">Você tem acesso só para ver.</span>`}<button class="btn sec" id="cx">Fechar</button>${apm && !nova && t.escola_id && !doEscola ? `<button class="btn sec" id="waP">💬 Mensagem para a escola</button>` : ""}${!nova && isMaster() ? `<span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>
     ${!nova ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><h3>Conversa ${apm ? "<span class='small muted'>(a escola vê)</span>" : "<span class='small muted'>(interna)</span>"}</h3>
       <div class="thread">${coms.map(k => `<div class="msg ${k.autor_tipo}"><div class="h">${esc(k.autor_nome || (k.autor_tipo === "escola" ? "Escola" : "FAG"))} · ${fmtDate(k.criado_em)}</div>${esc(k.texto)}${linksAnexos(k.arquivos || [])}</div>`).join("") || "<span class='muted small'>Sem mensagens.</span>"}</div>
       ${edita("tarefas") ? `<div style="display:flex;gap:6px;align-items:center"><input class="in" id="cm" placeholder="${apm ? "Responder à escola…" : "Escreva uma mensagem…"}"><label class="btn sec sm" style="white-space:nowrap;cursor:pointer" title="Anexar arquivos"><input type="file" id="cmf" multiple hidden><span id="cmfl">📎</span></label><button class="btn sm" id="cmOk">Enviar</button></div>` : ""}` : ""}`, { wide: true });
   md.q("#cx").onclick = md.close;
   md.querySelectorAll(".pessoas input").forEach(c => c.onchange = () => c.closest(".pess").classList.toggle("on", c.checked));
   md.querySelectorAll("[data-path]").forEach(a => { if (a.dataset.path) a.onclick = async ev => { ev.preventDefault(); window.open(await S.api.files.url(a.dataset.path), "_blank"); }; });
+  md.q("#waP")?.addEventListener("click", () => msgPendencia(S.esc[t.escola_id], t));
   md.q("#cmf")?.addEventListener("change", e => md.q("#cmfl").textContent = e.target.files.length ? `📎 ${e.target.files.length}` : "📎");
   if (md.q("#ok")) md.q("#ok").onclick = async () => {
     const d = { titulo: md.q("#tt").value.trim(), descricao: md.q("#td").value.trim() || null, escola_id: md.q("#te").value || null, verba: md.q("#tv").value.trim() || null,
@@ -1153,6 +1219,7 @@ async function abrirTarefa(t, done, modo){
       if (files.length){ toast("Enviando arquivos…"); const novos = await subirAnexos(files, d.escola_id, id, apm);
         await S.api.update("tarefas", { id }, { arquivos: [...(t.arquivos || []), ...novos] }); }
       md.close(); toast(apm ? "Pendência salva — a escola já vê no portal" : "Tarefa salva"); atualizarBadges(); carregarNotificacoes(); done?.();
+      if (apm && nova && S.esc[d.escola_id]){ const fs = [...(md.q("#tf")?.files || [])]; msgPendencia(S.esc[d.escola_id], { ...d, arquivos: fs }); }
     } catch (err){ md.q("#er").textContent = err.message; md.q("#ok").disabled = false; }
   };
   md.q("#del")?.addEventListener("click", async () => { if (!confirm("Excluir?")) return; await S.api.remove("tarefas", { id: t.id }); md.close(); done?.(); });

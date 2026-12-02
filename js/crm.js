@@ -801,7 +801,11 @@ async function fArquivos(fb, e, again){
   $$("[data-dl]", fb).forEach(b => b.onclick = () => abrirArquivo(arqs.find(a => a.id === b.dataset.dl), true));
   $$("[data-rm]", fb).forEach(b => b.onclick = async () => { const a = arqs.find(x => x.id === b.dataset.rm);
     if (!confirm(`Excluir "${a.descricao}"? Esta ação não pode ser desfeita.`)) return;
-    try { if (a.path) await S.api.files.remove(a.path); await S.api.remove("escola_arquivos", { id: a.id }); audit("excluir_arquivo", "escola_arquivos", e.id, { descricao: a.descricao, nome: a.nome }); toast("Arquivo excluído"); again(); }
+    try { if (a.path) await S.api.files.remove(a.path); await S.api.remove("escola_arquivos", { id: a.id });
+      if (a.path){   // tira o link do contrato que apontava para este arquivo (senão fica um link quebrado no CRM e no portal)
+        for (const ct of await S.api.select("contratos", { eq: { escola_id: e.id } }).catch(() => []))
+          if ((ct.arquivos || []).some(x => x.path === a.path)) await S.api.update("contratos", { id: ct.id }, { arquivos: ct.arquivos.filter(x => x.path !== a.path) });
+      } audit("excluir_arquivo", "escola_arquivos", e.id, { descricao: a.descricao, nome: a.nome }); toast("Arquivo excluído"); again(); }
     catch (err){ toast("Erro: " + err.message); } });
 }
 async function contarArquivos(){ try { const r = await S.api.select("escola_arquivos", { cols: "escola_id,ano" }); const m = {}; r.forEach(x => { const k = x.escola_id + "|" + x.ano; m[k] = (m[k] || 0) + 1; }); return m; } catch { return {}; } }   // por escola e ano

@@ -143,7 +143,8 @@ const PAGES = [
   ["prestacoes", "Prestações", "#f46e16", "✓", "prestacoes"],
   ["contabil", "Contábil", "#66c8f0", "Σ", "contabil"],
   ["atas", "ATA Bienal", "#9d50dd", "✎", "atas"],
-  ["tarefas", "Tarefas e solicitações", "#ef3a20", "☰", "tarefas"],
+  ["pendencias", "Pendências APM", "#f46e16", "✉", "tarefas"],
+  ["tarefas", "Tarefas internas", "#ef3a20", "☰", "tarefas"],
   ["equipe", "Equipe", "#22305e", "☺", "_master"],
   ["config", "Configurações", "#7f5347", "⚙", "_master"],
 ];
@@ -231,7 +232,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && S.
 async function atualizarBadges(){
   if (!tem("tarefas")) return;
   const t = await S.api.select("tarefas", { eq: { origem: "escola", status: "a_fazer" } }).catch(() => []);
-  const b = $("#bdg-tarefas"); if (b){ b.textContent = t.length; b.classList.toggle("hidden", !t.length); }
+  const b = $("#bdg-pendencias"); if (b){ b.textContent = t.length; b.classList.toggle("hidden", !t.length); }
 }
 function route(){
   const p = (location.hash.match(/^#\/(\w+)/) || [])[1] || "painel";
@@ -241,7 +242,7 @@ function route(){
   $("#side").classList.remove("open");
   const c = $("#content"); c.innerHTML = `<div class="muted">Carregando…</div>`;
   ({ painel: pgPainel, escolas: pgEscolas, renovacao: pgRenovacao, mensalidades: pgMensalidades, prestacoes: pgPrestacoes,
-     contabil: pgContabil, atas: pgAtas, tarefas: pgTarefas, equipe: pgEquipe, config: pgConfig })[S.page](c)
+     contabil: pgContabil, atas: pgAtas, pendencias: pgPendencias, tarefas: pgTarefas, equipe: pgEquipe, config: pgConfig })[S.page](c)
     .catch(e => { console.error(e); c.innerHTML = `<div class="notice bad">Erro ao carregar: ${esc(e.message)}</div>`; });
 }
 const header = (titulo, extra = "") => `<div class="pg-h"><button class="btn sec sm mtoggle" data-menu>☰</button><h1>${titulo}</h1><div class="sp"></div>${extra}${sinoHTML()}</div>`;
@@ -293,7 +294,7 @@ async function pgPainel(c){
       ${k("Escolas ativas", ativas.length, `Grupo A ${ativas.filter(e => e.grupo === "A").length} · Grupo B ${ativas.filter(e => e.grupo === "B").length}`, "#/escolas")}
       ${tem("mensalidades") ? k(`Recebido em ${compLabel(mesAtual).split("/")[0].toLowerCase()}`, brl(recebido), `${baixas.length} baixa(s) com data no mês · competência do mês prevista: ${brl(previsto)}`, "#/mensalidades") : ""}
       ${tem("mensalidades") ? k("Em atraso", brl(atrasoTot), `${atraso.length} mensalidade(s) · ${Object.keys(porEscola).length} escola(s)`, "#/mensalidades") : ""}
-      ${tem("tarefas") ? k("Tarefas abertas", abertas.length, `${vencidas.length} com prazo vencido · ${novasSol.length} solicitação(ões) nova(s)`, "#/tarefas") : ""}
+      ${tem("tarefas") ? k("Tarefas abertas", abertas.length, `${vencidas.length} com prazo vencido · ${novasSol.length} solicitação(ões) nova(s)`, novasSol.length ? "#/pendencias" : "#/tarefas") : ""}
       ${tem("prestacoes") ? k(`PTRF ${ano} com problema`, problemas.filter(p => p.programa === "PTRF").length, "Parado ou com erro", "#/prestacoes") : ""}
       ${tem("prestacoes") ? k(`PDDE ${ano} com problema`, problemas.filter(p => p.programa === "PDDE").length, `Parado ou com erro · Básico ${problemas.filter(p => p.programa === "PDDE" && p.referencia === "Básico").length} · Estrutura ${problemas.filter(p => p.programa === "PDDE" && p.referencia === "Estrutura").length} · Qualidade ${problemas.filter(p => p.programa === "PDDE" && p.referencia === "Qualidade").length}`, "#/prestacoes") : ""}
       ${tem("contratos") ? k(`Renovação ${S.cfg.ano}`, `${resp}/${contr.length}`, `responderam · ${apr} aprovada(s)`, "#/renovacao") : ""}
@@ -749,7 +750,7 @@ function copiarGaleriaMonday(){
 }
 
 /* =============== ARQUIVOS DA ESCOLA =============== */
-const CATEGORIAS = ["Recibo de cartório", "Recibo ECD/ECF", "ATA", "Estatuto", "Contrato", "Balancete", "Prestação de contas", "Extrato bancário", "Nota fiscal", "Documento da escola", "Outros"];
+const CATEGORIAS = ["Recibo de cartório", "Recibo ECD/ECF", "ATA", "Estatuto", "Contrato", "Enviado pela escola", "Pendências APM", "Balancete", "Prestação de contas", "Extrato bancário", "Nota fiscal", "Documento da escola", "Outros"];
 const podeAnexar = () => edita("escolas") || edita("contabil") || edita("atas");
 const icone = n => /\.pdf$/i.test(n || "") ? "📕" : /\.(docx?|odt|rtf)$/i.test(n || "") ? "📘" : /\.(xlsx?|ods|csv)$/i.test(n || "") ? "📗" : /\.(jpe?g|png|gif|webp|heic|bmp)$/i.test(n || "") ? "🖼️" : "📄";
 const tamanho = b => !b ? "" : b > 1048576 ? (b / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
@@ -1048,45 +1049,71 @@ async function pgAtas(c, ano){
 
 /* =============== TAREFAS E SOLICITAÇÕES =============== */
 let vistaTarefas = "tabela";
-async function pgTarefas(c){
-  const E = edita("tarefas");
-  const ts = await S.api.select("tarefas", { order: ["criado_em", "desc"] });
-  const rows = ts.map(t => ({ ...t, _escola: t.escola_id ? escNome(t.escola_id) : "FAG / geral" }));
-  const f = pgTarefas.f ||= { origem: "", resp: "" };
+/* =============== PENDÊNCIAS APM (FAG ↔ escola) e TAREFAS INTERNAS (só FAG) ===============
+   Mesma tabela "tarefas": é pendência APM quando a escola vê (visivel_escola) ou quando veio da escola (origem = escola). */
+const ehApm = t => !!t.escola_id && (t.visivel_escola || t.origem === "escola");
+const pgPendencias = c => pgTarefas(c, "apm");
+async function pgTarefas(c, modo = "int"){
+  const apm = modo === "apm", E = edita("tarefas"), self = () => pgTarefas(c, modo);
+  const ts = (await S.api.select("tarefas", { order: ["criado_em", "desc"] })).filter(t => apm ? ehApm(t) : !ehApm(t));
+  const rows = ts.map(t => ({ ...t, _escola: t.escola_id ? escNome(t.escola_id) : "FAG / geral", _origem: t.origem === "escola" ? "Escola pediu" : "FAG pediu", _anx: (t.arquivos || []).length }));
+  const chaveF = apm ? "fApm" : "f"; const f = pgTarefas[chaveF] ||= { origem: "", resp: "" };
   const fil = rows.filter(r => (!f.origem || r.origem === f.origem) && (!f.resp || (r.responsaveis || []).includes(f.resp)));
-  c.innerHTML = header("Tarefas e solicitações", `<div class="tabs"><button class="tab ${vistaTarefas === "tabela" ? "on" : ""}" data-v="tabela">Tabela</button><button class="tab ${vistaTarefas === "kanban" ? "on" : ""}" data-v="kanban">Kanban</button></div>
-    <select class="in" id="fO" style="width:auto"><option value="">Todas as origens</option><option value="escola" ${f.origem === "escola" ? "selected" : ""}>Solicitações das escolas</option><option value="interna" ${f.origem === "interna" ? "selected" : ""}>Internas</option></select>
+  c.innerHTML = header(apm ? "Pendências APM" : "Tarefas internas", `<div class="tabs"><button class="tab ${vistaTarefas === "tabela" ? "on" : ""}" data-v="tabela">Tabela</button><button class="tab ${vistaTarefas === "kanban" ? "on" : ""}" data-v="kanban">Kanban</button></div>
+    ${apm ? `<select class="in" id="fO" style="width:auto"><option value="">Todas</option><option value="escola" ${f.origem === "escola" ? "selected" : ""}>Escola pediu (solicitações)</option><option value="interna" ${f.origem === "interna" ? "selected" : ""}>FAG pediu (pendências)</option></select>` : ""}
     <select class="in" id="fR" style="width:auto"><option value="">Todos os responsáveis</option>${S.team.map(n => `<option ${f.resp === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
-    ${E ? `<button class="btn" id="btNova">+ Nova tarefa</button>` : ""}`) + `<div id="bd"></div>`;
-  $$("[data-v]", c).forEach(b => b.onclick = () => { vistaTarefas = b.dataset.v; pgTarefas(c); });
-  $("#fO").onchange = e => { f.origem = e.target.value; pgTarefas(c); }; $("#fR").onchange = e => { f.resp = e.target.value; pgTarefas(c); };
-  if ($("#btNova")) $("#btNova").onclick = () => abrirTarefa({}, () => pgTarefas(c));
+    ${E ? `<button class="btn" id="btNova">${apm ? "+ Lançar pendência APM" : "+ Nova tarefa"}</button>` : ""}`) +
+    `<p class="small muted" style="margin:-6px 0 12px">${apm ? "Tudo entre a FAG e as APMs: o que a FAG pede para a escola e o que a escola pede para a FAG. A escola vê estes itens, os anexos e a conversa no portal." : "Só entre a equipe da FAG — a escola não vê nada daqui. Para falar com a escola, use <a href='#/pendencias'>Pendências APM</a>."}</p><div id="bd"></div>`;
+  $$("[data-v]", c).forEach(b => b.onclick = () => { vistaTarefas = b.dataset.v; self(); });
+  if ($("#fO")) $("#fO").onchange = e => { f.origem = e.target.value; self(); };
+  $("#fR").onchange = e => { f.resp = e.target.value; self(); };
+  if ($("#btNova")) $("#btNova").onclick = () => abrirTarefa({}, self, modo);
   const order = Object.keys(ST.tarefa);
   if (vistaTarefas === "kanban"){
-    kanban($("#bd"), { rows: fil, dict: ST.tarefa, card: t => `<b>${esc(t.titulo)}</b><div class="small muted">${t.origem === "escola" ? "📩 " : ""}${esc(t._escola)}</div><div class="small">${(t.responsaveis || []).map(esc).join(", ")} ${t.prazo ? `<span style="${t.prazo < today() && t.status !== "concluida" ? "color:var(--bad)" : ""}">· ${fmtDate(t.prazo)}</span>` : ""}</div>`,
-      onMove: async (t, st) => { if (!E) return toast("Você tem acesso só para ver as tarefas."); await S.api.update("tarefas", { id: t.id }, { status: st, concluido_em: st === "concluida" ? new Date().toISOString() : null }); pgTarefas(c); atualizarBadges(); },
-      onOpen: t => abrirTarefa(t, () => pgTarefas(c)) });
+    kanban($("#bd"), { rows: fil, dict: ST.tarefa, card: t => `<b>${esc(t.titulo)}</b><div class="small muted">${t.origem === "escola" ? "📩 " : ""}${esc(t._escola)}${t._anx ? ` · 📎${t._anx}` : ""}</div><div class="small">${(t.responsaveis || []).map(esc).join(", ")} ${t.prazo ? `<span style="${t.prazo < today() && t.status !== "concluida" ? "color:var(--bad)" : ""}">· ${fmtDate(t.prazo)}</span>` : ""}</div>`,
+      onMove: async (t, st) => { if (!E) return toast("Você tem acesso só para ver."); await S.api.update("tarefas", { id: t.id }, { status: st, concluido_em: st === "concluida" ? new Date().toISOString() : null }); self(); atualizarBadges(); },
+      onOpen: t => abrirTarefa(t, self, modo) });
     return;
   }
   new Board($("#bd"), { rows: fil, team: S.team, groupBy: r => r.status, groupOrder: (a, b) => order.indexOf(a) - order.indexOf(b), groupLabel: k => ST.tarefa[k]?.label, groupColor: k => ST.tarefa[k]?.color,
     collapsed: new Set(["concluida"]), searchText: r => r.titulo + " " + r._escola,
-    columns: [{ key: "titulo", label: "Tarefa", type: "name", width: 280, sub: r => r.origem === "escola" ? `<span class="tag" style="background:#fff3cf">📩 Solicitação da escola</span>` : "" },
+    columns: [{ key: "titulo", label: apm ? "Pendência / solicitação" : "Tarefa", type: "name", width: 280, sub: r => r.origem === "escola" ? `<span class="tag" style="background:#fff3cf">📩 Escola pediu</span>` : apm ? `<span class="tag" style="background:#e4ecfb">FAG pediu</span>` : "" },
       { key: "_escola", label: "Escola", type: "text", width: 200 }, { key: "verba", label: "Verba", type: "text", width: 110, editable: E },
       { key: "responsaveis", label: "Responsável", type: "people", width: 100, editable: E },
       { key: "status", label: "Status", type: "status", dict: ST.tarefa, width: 120, editable: E },
       { key: "prazo", label: "Prazo", type: "date", width: 100, editable: E },
-      { key: "visivel_escola", label: "No portal", type: "check", width: 70, editable: r => E && !!r.escola_id }],
-    onOpen: r => abrirTarefa(r, () => pgTarefas(c)),
+      ...(apm ? [{ key: "_anx", label: "Anexos", type: "custom", width: 70, fget: r => r._anx, render: r => r._anx ? `📎 ${r._anx}` : `<span class="muted small">–</span>` }] : [])],
+    onOpen: r => abrirTarefa(r, self, modo),
     onEdit: async (r, k, v) => { const p = { [k]: v }; if (k === "status") p.concluido_em = v === "concluida" ? new Date().toISOString() : null; await S.api.update("tarefas", { id: r.id }, p); if (k === "status") atualizarBadges(); } });
 }
-async function abrirTarefa(t, done){
-  const nova = !t.id; if (!nova) marcarVista(t.id); t = { status: "a_fazer", responsaveis: [S.me.nome], visivel_escola: false, ...t };
+
+// sobe anexos da FAG (pendência ou mensagem); nas pendências APM também ficam nos Arquivos da escola
+async function subirAnexos(files, escolaId, tarefaId, apm){
+  const out = [];
+  for (const file of files){
+    if (file.size > 25 * 1048576) throw new Error(`"${file.name}" passa de 25 MB.`);
+    const path = `${escolaId || "geral"}/${apm ? `apm/${tarefaId}/` : ""}${Date.now()}_${file.name.replace(/[^\w.\-]/g, "_")}`;
+    await S.api.files.upload(path, file);
+    if (apm && escolaId) await S.api.insert("escola_arquivos", { escola_id: escolaId, categoria: "Pendências APM", ano: thisYear(), descricao: "Enviado pela FAG na pendência APM", nome: file.name, path, tipo: file.type || null, tamanho: file.size, enviado_por: S.me.nome }).catch(() => {});
+    out.push({ nome: file.name, path, tamanho: file.size });
+  }
+  return out;
+}
+const linksAnexos = (lista = []) => lista.length ? `<div class="small" style="margin-top:4px;display:flex;flex-wrap:wrap;gap:8px">${lista.map(a => `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener" data-path="${esc(a.path || "")}">📎 ${esc(a.nome)}</a>`).join("")}</div>` : "";
+
+async function abrirTarefa(t, done, modo){
+  const nova = !t.id; if (!nova) marcarVista(t.id);
+  const apm = modo ? modo === "apm" : ehApm(t);
+  t = { status: "a_fazer", responsaveis: [S.me.nome], visivel_escola: apm, ...t };
   const coms = nova ? [] : await S.api.select("comentarios", { eq: { tarefa_id: t.id }, order: ["criado_em"] }).catch(() => []);
-  const md = modal(`<h2>${nova ? "Nova tarefa" : "Tarefa"}</h2>
-    ${t.origem === "escola" ? `<div class="notice warn small">📩 Solicitação enviada pela escola pelo portal em ${fmtDate(t.criado_em)}.</div>` : ""}
+  const doEscola = t.origem === "escola";
+  const md = modal(`<h2>${apm ? (nova ? "Lançar pendência APM" : doEscola ? "Solicitação da escola" : "Pendência APM") : (nova ? "Nova tarefa interna" : "Tarefa interna")}</h2>
+    ${doEscola ? `<div class="notice warn small">📩 Enviada pela escola pelo portal em ${fmtDate(t.criado_em)}.</div>` : ""}
+    ${apm && !doEscola ? `<div class="notice info small">A escola vê esta pendência no portal (título, descrição, prazo, anexos e a conversa) e pode responder e anexar arquivos.</div>` : ""}
+    ${!apm ? `<div class="notice small" style="background:#f4f1e6">🔒 Tarefa interna: a escola não vê.</div>` : ""}
     <div class="field"><label class="f">Título</label><input class="in" id="tt" value="${esc(t.titulo || "")}"></div>
-    <div class="field"><label class="f">Descrição</label><textarea class="in" id="td" rows="3">${esc(t.descricao || "")}</textarea></div>
-    <div class="grid2"><div class="field"><label class="f">Escola</label><select class="in" id="te"><option value="">FAG / geral</option>${S.escolas.map(e => `<option value="${e.id}" ${e.id === t.escola_id ? "selected" : ""}>${esc(e.nome)}</option>`).join("")}</select></div>
+    <div class="field"><label class="f">Descrição${apm ? " <span class='muted small'>(a escola lê)</span>" : ""}</label><textarea class="in" id="td" rows="3">${esc(t.descricao || "")}</textarea></div>
+    <div class="grid2"><div class="field"><label class="f">Escola${apm ? " *" : ""}</label><select class="in" id="te">${apm ? `<option value="">— escolha a escola —</option>` : `<option value="">FAG / geral</option>`}${S.escolas.filter(e => !apm || e.situacao !== "ex-cliente" || e.id === t.escola_id).map(e => `<option value="${e.id}" ${e.id === t.escola_id ? "selected" : ""}>${esc(e.nome)}</option>`).join("")}</select></div>
       <div class="field"><label class="f">Verba</label><input class="in" id="tv" list="verbas" value="${esc(t.verba || "")}"><datalist id="verbas">${VERBAS.map(v => `<option>${v}</option>`).join("")}</datalist></div></div>
     <div class="grid2"><div class="field"><label class="f">Status</label><select class="in" id="ts">${Object.entries(ST.tarefa).map(([k, d]) => `<option value="${k}" ${k === t.status ? "selected" : ""}>${d.label}</option>`).join("")}</select></div>
       <div class="field"><label class="f">Prazo</label><input class="in" id="tp" type="date" value="${t.prazo || ""}"></div>
@@ -1094,36 +1121,46 @@ async function abrirTarefa(t, done){
     ${(() => { const sel = new Set(t.responsaveis || []); const equipe = [...new Set((S.perfis || []).filter(p => p.ativo && p.nome).map(p => p.nome))].sort();
       const outros = [...new Set([...S.team, ...sel])].filter(n => n && !equipe.includes(n)).sort();
       const pill = n => `<label class="pess ${sel.has(n) ? "on" : ""}"><input type="checkbox" value="${esc(n)}" ${sel.has(n) ? "checked" : ""}>${esc(n)}</label>`;
-      return `<div class="field"><label class="f">Responsáveis <span class="muted small">(marque uma ou mais pessoas — todas recebem o aviso)</span></label>
+      return `<div class="field"><label class="f">Responsáveis na FAG <span class="muted small">(marque uma ou mais pessoas — todas recebem o aviso)</span></label>
         <div class="pessoas" id="tr">${equipe.map(pill).join("")}${outros.filter(n => sel.has(n)).map(pill).join("")}</div>
         ${outros.some(n => !sel.has(n)) ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Outros nomes (vindos do monday)</summary><div class="pessoas" style="margin-top:6px">${outros.filter(n => !sel.has(n)).map(pill).join("")}</div></details>` : ""}</div>`; })()}
-    <label style="display:flex;gap:8px;font-size:14px;margin-bottom:10px"><input type="checkbox" id="tvis" ${t.visivel_escola ? "checked" : ""}> Mostrar no portal da escola (vira pendência / conversa com a escola)</label>
-    ${(t.arquivos || []).length ? `<div class="small" style="margin-bottom:8px">${t.arquivos.map(a => `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener" data-path="${esc(a.path || "")}">📎 ${esc(a.nome)}</a>`).join(" · ")}</div>` : ""}
-    ${!nova ? `<div class="field"><label class="f">Anexar arquivo</label><input type="file" id="tf"></div>` : ""}
+    ${(t.arquivos || []).length ? `<div class="field"><label class="f">Anexos</label>${linksAnexos(t.arquivos)}</div>` : ""}
+    ${edita("tarefas") ? `<div class="field"><label class="f">${(t.arquivos || []).length ? "Anexar mais arquivos" : "Anexar arquivos"}${apm ? " <span class='muted small'>(a escola consegue baixar)</span>" : ""}</label><input type="file" id="tf" class="in" multiple></div>` : ""}
     <div style="display:flex;gap:8px;flex-wrap:wrap">${edita("tarefas") ? `<button class="btn" id="ok">Salvar</button>` : `<span class="small muted">Você tem acesso só para ver.</span>`}<button class="btn sec" id="cx">Fechar</button>${!nova && isMaster() ? `<span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>
-    ${!nova ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><h3>Conversa ${t.visivel_escola || t.origem === "escola" ? "<span class='small muted'>(a escola vê)</span>" : "<span class='small muted'>(interna)</span>"}</h3>
-      <div class="thread">${coms.map(k => `<div class="msg ${k.autor_tipo}"><div class="h">${esc(k.autor_nome || (k.autor_tipo === "escola" ? "Escola" : "FAG"))} · ${fmtDate(k.criado_em)}</div>${esc(k.texto)}</div>`).join("") || "<span class='muted small'>Sem mensagens.</span>"}</div>
-      ${edita("tarefas") ? `<div style="display:flex;gap:6px"><input class="in" id="cm" placeholder="Escreva uma mensagem…"><button class="btn sm" id="cmOk">Enviar</button></div>` : ""}` : ""}`, { wide: true });
+    ${!nova ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><h3>Conversa ${apm ? "<span class='small muted'>(a escola vê)</span>" : "<span class='small muted'>(interna)</span>"}</h3>
+      <div class="thread">${coms.map(k => `<div class="msg ${k.autor_tipo}"><div class="h">${esc(k.autor_nome || (k.autor_tipo === "escola" ? "Escola" : "FAG"))} · ${fmtDate(k.criado_em)}</div>${esc(k.texto)}${linksAnexos(k.arquivos || [])}</div>`).join("") || "<span class='muted small'>Sem mensagens.</span>"}</div>
+      ${edita("tarefas") ? `<div style="display:flex;gap:6px;align-items:center"><input class="in" id="cm" placeholder="${apm ? "Responder à escola…" : "Escreva uma mensagem…"}"><label class="btn sec sm" style="white-space:nowrap;cursor:pointer" title="Anexar arquivos"><input type="file" id="cmf" multiple hidden><span id="cmfl">📎</span></label><button class="btn sm" id="cmOk">Enviar</button></div>` : ""}` : ""}`, { wide: true });
   md.q("#cx").onclick = md.close;
   md.querySelectorAll(".pessoas input").forEach(c => c.onchange = () => c.closest(".pess").classList.toggle("on", c.checked));
   md.querySelectorAll("[data-path]").forEach(a => { if (a.dataset.path) a.onclick = async ev => { ev.preventDefault(); window.open(await S.api.files.url(a.dataset.path), "_blank"); }; });
+  md.q("#cmf")?.addEventListener("change", e => md.q("#cmfl").textContent = e.target.files.length ? `📎 ${e.target.files.length}` : "📎");
   if (md.q("#ok")) md.q("#ok").onclick = async () => {
     const d = { titulo: md.q("#tt").value.trim(), descricao: md.q("#td").value.trim() || null, escola_id: md.q("#te").value || null, verba: md.q("#tv").value.trim() || null,
-      status: md.q("#ts").value, prazo: md.q("#tp").value || null, responsaveis: [...md.querySelectorAll(".pessoas input:checked")].map(o => o.value), visivel_escola: md.q("#tvis").checked && !!md.q("#te").value };
+      status: md.q("#ts").value, prazo: md.q("#tp").value || null, responsaveis: [...md.querySelectorAll(".pessoas input:checked")].map(o => o.value) };
+    if (apm) d.visivel_escola = true;
     if (d.titulo.length < 3) return md.q("#er").textContent = "Informe o título.";
+    if (apm && !d.escola_id) return md.q("#er").textContent = "Escolha a escola.";
     if (d.status === "concluida" && t.status !== "concluida") d.concluido_em = new Date().toISOString();
+    md.q("#ok").disabled = true;
     try {
       let id = t.id;
       if (nova){ d.criado_por = S.me.nome; d.origem = "interna"; id = (await S.api.insert("tarefas", d))[0].id; } else await S.api.update("tarefas", { id }, d);
-      const file = md.q("#tf")?.files?.[0];
-      if (file){ const path = `${d.escola_id || "geral"}/${Date.now()}_${file.name.replace(/[^\w.\-]/g, "_")}`; await S.api.files.upload(path, file);
-        await S.api.update("tarefas", { id }, { arquivos: [...(t.arquivos || []), { nome: file.name, path }] }); }
-      md.close(); toast("Tarefa salva"); atualizarBadges(); carregarNotificacoes(); done?.();
-    } catch (err){ md.q("#er").textContent = err.message; }
+      const files = [...(md.q("#tf")?.files || [])];
+      if (files.length){ toast("Enviando arquivos…"); const novos = await subirAnexos(files, d.escola_id, id, apm);
+        await S.api.update("tarefas", { id }, { arquivos: [...(t.arquivos || []), ...novos] }); }
+      md.close(); toast(apm ? "Pendência salva — a escola já vê no portal" : "Tarefa salva"); atualizarBadges(); carregarNotificacoes(); done?.();
+    } catch (err){ md.q("#er").textContent = err.message; md.q("#ok").disabled = false; }
   };
-  md.q("#del")?.addEventListener("click", async () => { if (!confirm("Excluir esta tarefa?")) return; await S.api.remove("tarefas", { id: t.id }); md.close(); done?.(); });
-  md.q("#cmOk")?.addEventListener("click", async () => { const tx = md.q("#cm").value.trim(); if (!tx) return;
-    await S.api.insert("comentarios", { tarefa_id: t.id, autor_tipo: "fag", autor_nome: S.me.nome, texto: tx }); md.close(); abrirTarefa(t, done); });
+  md.q("#del")?.addEventListener("click", async () => { if (!confirm("Excluir?")) return; await S.api.remove("tarefas", { id: t.id }); md.close(); done?.(); });
+  md.q("#cmOk")?.addEventListener("click", async () => {
+    const tx = md.q("#cm").value.trim(), files = [...(md.q("#cmf")?.files || [])]; if (!tx && !files.length) return;
+    md.q("#cmOk").disabled = true;
+    try {
+      const arquivos = files.length ? await subirAnexos(files, t.escola_id, t.id, apm) : [];
+      await S.api.insert("comentarios", { tarefa_id: t.id, autor_tipo: "fag", autor_nome: S.me.nome, texto: tx || `📎 ${files.length} arquivo(s)`, arquivos });
+      md.close(); abrirTarefa(t, done, modo);
+    } catch (err){ toast("Não foi possível: " + err.message); md.q("#cmOk").disabled = false; }
+  });
 }
 
 /* =============== EQUIPE (só gestor geral) =============== */

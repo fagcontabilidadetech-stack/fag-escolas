@@ -10,7 +10,9 @@ const SERV = {
 };
 const ERROS = { CHAVE_INVALIDA: "Chave não encontrada. Confira se digitou corretamente.", PRAZO_ENCERRADO: "O prazo para envio está encerrado. Fale com a FAG.",
   PROPOSTA_FECHADA: "Esta proposta já foi analisada pela FAG.", CPF_INVALIDO: "CPF inválido.", RG_INVALIDO: "Informe o RG do responsável.", LIMITE_DIARIO: "Limite de solicitações do dia atingido.", SEM_PROPOSTA: "Ainda não há proposta para a sua escola.",
-  MUITAS_TENTATIVAS: "Muitas tentativas com chave errada. Por segurança, aguarde 15 minutos e tente de novo." };
+  MUITAS_TENTATIVAS: "Muitas tentativas com chave errada. Por segurança, aguarde 15 minutos e tente de novo.",
+  ARQUIVO_GRANDE: "Arquivo muito grande (máximo 15 MB).", TIPO_INVALIDO: "Tipo de arquivo não aceito. Envie PDF, foto, Word ou Excel.", LIMITE_ARQUIVOS: "Limite de arquivos do dia atingido.",
+  ARQUIVO_INVALIDO: "Arquivo não disponível.", ARQUIVO_NAO_ENCONTRADO: "Arquivo não encontrado." };
 const msgErro = e => { const k = Object.keys(ERROS).find(x => String(e.message).includes(x)); return k ? ERROS[k] : "Não foi possível concluir agora. Tente novamente em instantes."; };
 
 (async () => {
@@ -52,18 +54,69 @@ async function carregar(){
 function render(){
   const d = P.d;
   const abertas = d.solicitacoes.filter(s => s.status !== "concluida").length;
-  const tabs = [d.proposta && ["renovacao", `Renovação ${d.campanha.ano}`, d.proposta.status === "pendente" || d.proposta.status === "ajuste" ? "!" : ""],
+  const tabs = [d.proposta && ["renovacao", d.proposta.status === "aprovada" ? `Contrato ${d.campanha.ano}` : `Renovação ${d.campanha.ano}`, d.proposta.status === "pendente" || d.proposta.status === "ajuste" ? "!" : ""],
     ["mensalidades", "Mensalidades", d.mensalidades.length || ""], ["pendencias", "Pendências", d.pendencias.length || ""], ["solicitacoes", "Solicitações", abertas || ""]].filter(Boolean);
   $("#ptabs").innerHTML = tabs.map(([k, l, b]) => `<button class="ptab ${k === P.tab ? "on" : ""}" data-t="${k}">${l}${b !== "" ? `<span class="bd">${b}</span>` : ""}</button>`).join("");
   $$(".ptab").forEach(b => b.onclick = () => { P.tab = b.dataset.t; render(); });
   ({ renovacao: tRenovacao, mensalidades: tMensalidades, pendencias: tPendencias, solicitacoes: tSolicitacoes })[P.tab]($("#pBody"));
 }
 
+/* ---------- Arquivos (baixar / anexar) ---------- */
+const EXT_OK = /\.(pdf|jpe?g|png|webp|heic|docx?|xlsx?|csv|txt|odt|ods)$/i;
+const MAX_ARQ = 15 * 1048576;
+const linksArq = (lista = []) => lista.length ? `<div class="arqs">${lista.map(a => `<a href="#" data-dl="${esc(a.path)}">📎 ${esc(a.nome)}</a>`).join("")}</div>` : "";
+function conferirArquivos(files){
+  for (const f of files){
+    if (!EXT_OK.test(f.name)) throw new Error(`"${f.name}": tipo não aceito. Envie PDF, foto, Word ou Excel.`);
+    if (f.size > MAX_ARQ) throw new Error(`"${f.name}" passa de 15 MB.`);
+  }
+  if (files.length > 5) throw new Error("Envie no máximo 5 arquivos por vez.");
+}
+async function anexar(files, tarefa, comentario){
+  for (const f of files){
+    if (P.api.demo){ await P.api.rpc("portal_demo_anexar", { p_chave: P.key, p_tarefa: tarefa, p_comentario: comentario, nome: f.name }); continue; }
+    const fd = new FormData(); fd.append("acao", "enviar"); fd.append("chave", P.key); fd.append("tarefa", tarefa); if (comentario) fd.append("comentario", comentario); fd.append("arquivo", f, f.name);
+    await P.api.fn("portal-arquivos", fd);
+  }
+}
+async function baixar(path){
+  if (P.api.demo) return toast("Na demonstração não há arquivo de verdade.");
+  try { toast("Abrindo o arquivo…"); const r = await P.api.fn("portal-arquivos", { acao: "baixar", chave: P.key, path });
+    const a = document.createElement("a"); a.href = r.url; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove(); }
+  catch (e){ toast(msgErro(e)); }
+}
+document.addEventListener("click", e => { const a = e.target.closest("[data-dl]"); if (a){ e.preventDefault(); baixar(a.dataset.dl); } });
+const nomesArq = inp => [...(inp?.files || [])];
+const rotuloArq = inp => { const n = nomesArq(inp).length; return n ? `${n} arquivo(s)` : "📎 Anexar"; };
+
 /* ---------- Renovação ---------- */
 function calc(base, grupo){ const m = r2(base / 12); const g = r2(P.d.campanha.valorGuia);
   const ad = r2((P.sel.ata ? m : 0) + (grupo === "B" && P.sel.scan ? m : 0) + (P.sel.guia ? g : 0)); return { m, g, total: r2(base + ad) }; }
+function tRenovado(el){
+  const p = P.d.proposta, cfg = P.d.campanha, g = P.d.escola.grupo;
+  const base = +p.mensalidade || 0, c = calc(base, g);
+  const pac = p.pacotes != null ? +p.pacotes : r2(c.total - base), total = r2(base + pac);
+  const itens = Object.keys(SERV).filter(k => P.sel[k] && SERV[k].grupos.includes(g)).map(k => [SERV[k].nome, k === "guia" ? c.g : c.m]);
+  const assinado = p.contratoStatus === "assinada_apm";
+  el.innerHTML = `<div class="card"><div class="notice ok"><b>✅ Contrato ${cfg.ano} renovado!</b> Obrigado pela parceria.</div>
+      <ul class="list">
+        <li><span>Mensalidade base ${cfg.ano}</span><b>${brl(base)}</b></li>
+        ${pac > 0 ? `<li><span>Pacote Plus Personalizado${itens.length ? `<small class="muted" style="display:block">${itens.map(([n, v]) => `${esc(n)} (+ ${brl(v)})`).join("<br>")}</small>` : ""}</span><b style="white-space:nowrap">+ ${brl(pac)}</b></li>`
+          : `<li><span>Pacote Plus Personalizado</span><span class="muted">não contratado</span></li>`}
+      </ul>
+      <div class="valbox b"><div class="t">Sua mensalidade ${cfg.ano}</div><div class="v">${brl(total)}</div></div></div>
+    <div class="card"><h2>Contrato ${cfg.ano}</h2>
+      ${p.contrato ? `${assinado ? `<div class="notice ok">Contrato assinado pela FAG e pela APM. ✔</div>` : `<p style="margin-top:0">${p.contratoStatus === "assinado_fag" ? "O contrato já está <b>assinado pela FAG</b>. Falta só a <b>assinatura da APM</b>:" : "O seu contrato está pronto. Falta a <b>assinatura da APM</b>:"}</p>
+          <ol class="small" style="margin:0 0 12px;padding-left:20px;line-height:1.7"><li>Baixe o contrato e assine.</li><li>Devolva o contrato assinado: anexe aqui pelo botão abaixo, ou envie por e-mail ou WhatsApp para a FAG.</li></ol>`}
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-dl="${esc(p.contrato.path)}">⬇ Baixar contrato</button>
+          ${assinado ? "" : `<button class="btn sec" id="btDevolver">📎 Enviar contrato assinado</button>`}</div>`
+        : `<p class="muted" style="margin:0">A FAG está preparando o seu contrato. Assim que estiver pronto, ele aparece aqui para baixar.</p>`}
+      ${p.respNome ? `<p class="small muted" style="margin:12px 0 0">Responsável pela APM: <b>${esc(p.respNome)}</b>${p.respCargo ? ` · ${esc(p.respCargo)}` : ""}</p>` : ""}</div>`;
+  $("#btDevolver")?.addEventListener("click", () => { P.tab = "solicitacoes"; P.prefill = { titulo: `Contrato ${cfg.ano} assinado pela APM`, descricao: "Segue o contrato assinado pela APM." }; render(); });
+}
 function tRenovacao(el){
   const p = P.d.proposta, cfg = P.d.campanha, g = P.d.escola.grupo, st = p.status;
+  if (st === "aprovada") return tRenovado(el);
   const locked = st === "aprovada" || st === "recusada" || (st === "pendente" && cfg.aberto === false);
   const c = calc(+p.mensalidade, g);
   let msg = "";
@@ -124,7 +177,7 @@ function tMensalidades(el){
   el.innerHTML = `<div class="card"><h2>Mensalidades em aberto</h2>
     ${ms.length ? `<ul class="list">${ms.map(m => `<li><span><b>${compLabel(m.competencia)}</b></span><span>${chip(ST.mensalidade, m.status)} &nbsp;<b>${brl(m.valor)}</b></span></li>`).join("")}</ul>
       <div class="valbox y"><div class="t">Total em aberto</div><div class="v">${brl(tot)}</div></div>
-      <p class="small muted">Já pagou? Envie o comprovante em <b>Solicitações</b> que a FAG dá baixa.</p>`
+      <p class="small muted">Já pagou? Envie o comprovante em <b>Solicitações</b> (anexando o arquivo) que a FAG dá baixa.</p>`
       : `<div class="notice ok">Tudo em dia! Nenhuma mensalidade em aberto. 🎉</div>`}</div>`;
 }
 
@@ -133,29 +186,53 @@ function tPendencias(el){
   const ps = P.d.pendencias;
   el.innerHTML = `<div class="card"><h2>O que a FAG precisa da sua escola</h2>
     ${ps.length ? ps.map(p => `<div class="card" style="margin:10px 0;padding:14px"><div style="display:flex;justify-content:space-between;gap:10px"><b>${esc(p.titulo)}</b>${p.prazo ? `<span class="small">Prazo: <b>${fmtDate(p.prazo)}</b></span>` : ""}</div>
-      ${p.descricao ? `<div class="small" style="margin-top:4px">${esc(p.descricao)}</div>` : ""}<button class="btn sm sec" style="margin-top:8px" data-resp="${p.id}">Responder</button></div>`).join("")
+      ${p.descricao ? `<div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(p.descricao)}</div>` : ""}${linksArq(p.arquivos)}<button class="btn sm sec" style="margin-top:8px" data-resp="${p.id}">Responder / enviar arquivo</button></div>`).join("")
       : `<div class="notice ok">Nenhuma pendência no momento.</div>`}</div>`;
   $$("[data-resp]", el).forEach(b => b.onclick = () => { P.tab = "solicitacoes"; P.abrir = b.dataset.resp; render(); });
 }
 
 /* ---------- Solicitações (chamados da escola + conversa) ---------- */
 function tSolicitacoes(el){
-  const ss = P.d.solicitacoes;
+  const ss = P.d.solicitacoes, at = P.d.atendentes || [], pf = P.prefill || {}; P.prefill = null;
+  const nomeAt = n => (at.find(a => a.nome === n) || {}).rotulo || n;
   el.innerHTML = `<div class="card"><h2>Nova solicitação</h2>
-      <div class="field"><label class="f">Assunto *</label><input class="in" id="nT" maxlength="150" placeholder="Ex.: 2ª via de boleto, dúvida sobre prestação…"></div>
+      ${at.length ? `<div class="field"><label class="f">Enviar para *</label><div class="para">${at.map((a, i) => `<label class="pill-r"><input type="radio" name="nPara" value="${esc(a.nome)}" ${i === 0 && at.length === 1 ? "checked" : ""}><span>${esc(a.rotulo || a.nome)}</span></label>`).join("")}</div></div>` : ""}
+      <div class="field"><label class="f">Assunto *</label><input class="in" id="nT" maxlength="150" placeholder="Ex.: comprovante de pagamento, contrato assinado, dúvida…" value="${esc(pf.titulo || "")}"></div>
       <div class="grid2"><div class="field"><label class="f">Verba relacionada</label><select class="in" id="nV"><option value="">—</option>${VERBAS.map(v => `<option>${v}</option>`).join("")}</select></div><div></div></div>
-      <div class="field"><label class="f">Descreva</label><textarea class="in" id="nD" rows="3" maxlength="2000"></textarea></div>
+      <div class="field"><label class="f">Descreva</label><textarea class="in" id="nD" rows="3" maxlength="2000">${esc(pf.descricao || "")}</textarea></div>
+      <div class="field"><label class="f">Arquivos (opcional) <span class="muted small">PDF, foto, Word ou Excel · até 15 MB cada</span></label><input type="file" id="nF" multiple class="in"></div>
       <button class="btn" id="nOk">Enviar solicitação</button><div class="err" id="nErr"></div></div>
-    <div class="card"><h2>Suas solicitações</h2>
-      ${ss.map(s => `<details class="card" style="margin:8px 0;padding:12px 14px" ${P.abrir === s.id ? "open" : ""}><summary style="cursor:pointer;display:flex;justify-content:space-between;gap:10px"><b>${esc(s.titulo)}</b>${chip(ST.tarefa, s.status, { cls: "mini" })}</summary>
-        ${s.descricao ? `<div class="small" style="margin-top:6px">${esc(s.descricao)}</div>` : ""}
-        <div class="thread">${s.comentarios.map(k => `<div class="msg ${k.autor}"><div class="h">${k.autor === "fag" ? "FAG" : "Escola"} · ${fmtDate(k.em)}</div>${esc(k.texto)}</div>`).join("")}</div>
-        ${s.status !== "concluida" ? `<div style="display:flex;gap:6px"><input class="in" data-c="${s.id}" placeholder="Escreva uma mensagem…"><button class="btn sm" data-cs="${s.id}">Enviar</button></div>` : `<div class="small muted">Concluída.</div>`}</details>`).join("")
+    <div class="card"><h2>Suas solicitações e pendências</h2>
+      ${ss.map(s => `<details class="card" style="margin:8px 0;padding:12px 14px" ${P.abrir === s.id ? "open" : ""}><summary style="cursor:pointer;display:flex;justify-content:space-between;gap:10px"><span><b>${esc(s.titulo)}</b>${s.origem === "interna" ? ` <span class="small muted">· pedido da FAG</span>` : (s.para || []).length ? ` <span class="small muted">· para ${esc(s.para.map(nomeAt).join(", "))}</span>` : ""}</span>${chip(ST.tarefa, s.status, { cls: "mini" })}</summary>
+        ${s.descricao ? `<div class="small" style="margin-top:6px;white-space:pre-wrap">${esc(s.descricao)}</div>` : ""}${linksArq(s.arquivos)}
+        <div class="thread">${s.comentarios.map(k => `<div class="msg ${k.autor}"><div class="h">${k.autor === "fag" ? "FAG" + (k.nome ? " · " + esc(k.nome) : "") : "Escola"} · ${fmtDate(k.em)}</div>${esc(k.texto)}${linksArq(k.arquivos || [])}</div>`).join("")}</div>
+        <div class="resp"><input class="in" data-c="${s.id}" placeholder="${s.status === "concluida" ? "Concluída · escreva para reabrir…" : "Escreva uma mensagem…"}">
+          <label class="btn sec sm anx" title="Anexar arquivos"><input type="file" multiple hidden data-f="${s.id}"><span>📎 Anexar</span></label><button class="btn sm" data-cs="${s.id}">Enviar</button></div></details>`).join("")
         || `<p class="muted">Nenhuma solicitação ainda.</p>`}</div>`;
   P.abrir = null;
-  $("#nOk").onclick = async () => { const t = $("#nT").value.trim(); if (t.length < 3) return $("#nErr").textContent = "Informe o assunto.";
-    try { await P.api.rpc("portal_nova_solicitacao", { p_chave: P.key, p_titulo: t, p_descricao: $("#nD").value.trim(), p_verba: $("#nV").value }); toast("Solicitação enviada!"); await carregar(); }
-    catch (e){ $("#nErr").textContent = msgErro(e); } };
-  $$("[data-cs]", el).forEach(b => b.onclick = async () => { const i = $(`[data-c="${b.dataset.cs}"]`, el); if (!i.value.trim()) return;
-    try { await P.api.rpc("portal_comentar", { p_chave: P.key, p_tarefa: b.dataset.cs, p_texto: i.value.trim() }); P.abrir = b.dataset.cs; await carregar(); } catch (e){ toast(msgErro(e)); } });
+  if (pf.titulo){ $("#nF").scrollIntoView({ block: "center" }); }
+  $$("[data-f]", el).forEach(i => i.onchange = () => i.nextElementSibling.textContent = rotuloArq(i));
+  $("#nOk").onclick = async () => {
+    const t = $("#nT").value.trim(), para = el.querySelector("input[name=nPara]:checked")?.value || null, files = nomesArq($("#nF"));
+    if (at.length && !para) return $("#nErr").textContent = "Escolha para quem enviar.";
+    if (t.length < 3) return $("#nErr").textContent = "Informe o assunto.";
+    try { conferirArquivos(files); } catch (e){ return $("#nErr").textContent = e.message; }
+    $("#nOk").disabled = true; $("#nErr").textContent = "";
+    try {
+      const r = await P.api.rpc("portal_nova_solicitacao", { p_chave: P.key, p_titulo: t, p_descricao: $("#nD").value.trim(), p_verba: $("#nV").value, p_para: para });
+      if (files.length){ toast("Enviando arquivos…"); await anexar(files, r.id, null); }
+      toast("Solicitação enviada!"); P.abrir = r.id; await carregar();
+    } catch (e){ $("#nErr").textContent = msgErro(e); $("#nOk").disabled = false; }
+  };
+  $$("[data-cs]", el).forEach(b => b.onclick = async () => {
+    const id = b.dataset.cs, i = $(`[data-c="${id}"]`, el), files = nomesArq($(`[data-f="${id}"]`, el));
+    if (!i.value.trim() && !files.length) return;
+    try { conferirArquivos(files); } catch (e){ return toast(e.message); }
+    b.disabled = true;
+    try {
+      const r = await P.api.rpc("portal_comentar", { p_chave: P.key, p_tarefa: id, p_texto: i.value.trim() || `📎 ${files.length} arquivo(s) enviado(s)` });
+      if (files.length){ toast("Enviando arquivos…"); await anexar(files, id, r.id); }
+      P.abrir = id; await carregar();
+    } catch (e){ toast(msgErro(e)); b.disabled = false; }
+  });
 }

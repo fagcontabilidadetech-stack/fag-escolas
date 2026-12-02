@@ -149,14 +149,16 @@ function demoApi(){
       const tarefas = T("tarefas").filter(t => t.escola_id === e.id);
       return structuredClone({
         escola: { nome: e.nome, cnpj: e.cnpj, grupo: e.grupo }, campanha: cfg,
+        atendentes: [{ nome: "Eunice", rotulo: "Nice (Eunice)" }, { nome: "Guilherme Ambrosio", rotulo: "Guilherme" }],
         proposta: c ? { mensalidade: c.honorario, status: c.proposta_status, ata: c.ata, scan: c.scan, guia: c.guia, respNome: c.resp_nome, respCpf: c.resp_cpf, respRg: c.resp_rg,
-          respCargo: c.resp_cargo, email: c.resp_email, telefone: c.resp_tel, obsEscola: c.obs_escola, obsFag: c.obs_fag, enviadaEm: c.enviada_em } : null,
+          respCargo: c.resp_cargo, email: c.resp_email, telefone: c.resp_tel, obsEscola: c.obs_escola, obsFag: c.obs_fag, enviadaEm: c.enviada_em,
+          pacotes: c.pacotes ?? null, contratoStatus: c.status, contrato: c.proposta_status === "aprovada" ? (c.arquivos || []).find(x => /\.pdf$/i.test(x.path || "")) || null : null } : null,
         mensalidades: T("mensalidades").filter(m => m.escola_id === e.id && ["a_receber","em_atraso","cobrado"].includes(m.status) && m.competencia <= mes)
           .sort((x, y) => x.competencia.localeCompare(y.competencia)).map(m => ({ competencia: m.competencia, valor: m.valor, status: m.status })),
-        pendencias: tarefas.filter(t => t.visivel_escola && t.origem === "interna" && t.status !== "concluida").map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, prazo: t.prazo, status: t.status })),
+        pendencias: tarefas.filter(t => t.visivel_escola && t.origem === "interna" && t.status !== "concluida").map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, prazo: t.prazo, status: t.status, arquivos: (t.arquivos || []).filter(x => x.path) })),
         solicitacoes: tarefas.filter(t => t.origem === "escola" || t.visivel_escola).sort((x, y) => (y.criado_em || "").localeCompare(x.criado_em || ""))
-          .map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, verba: t.verba, status: t.status, criadoEm: t.criado_em,
-            comentarios: T("comentarios").filter(k => k.tarefa_id === t.id).map(k => ({ autor: k.autor_tipo, nome: k.autor_nome, texto: k.texto, em: k.criado_em })) })),
+          .map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, verba: t.verba, status: t.status, criadoEm: t.criado_em, origem: t.origem, para: t.responsaveis || [], arquivos: (t.arquivos || []).filter(x => x.path),
+            comentarios: T("comentarios").filter(k => k.tarefa_id === t.id).map(k => ({ autor: k.autor_tipo, nome: k.autor_nome, texto: k.texto, em: k.criado_em, arquivos: k.arquivos || [] })) })),
       });
     }
     if (fn === "portal_enviar_proposta"){
@@ -165,8 +167,13 @@ function demoApi(){
         resp_email: p.email, resp_tel: p.telefone, obs_escola: p.obsEscola, proposta_status: "enviada", enviada_em: now(), enviada_por: p.enviadaPor || "escola" });
       save(); return { ok: true };
     }
-    if (fn === "portal_nova_solicitacao"){ ins("tarefas", { escola_id: e.id, titulo: a.p_titulo, descricao: a.p_descricao, verba: a.p_verba, origem: "escola", visivel_escola: true, criado_por: "Escola" }); save(); return { ok: true }; }
-    if (fn === "portal_comentar"){ T("comentarios").push({ id: crypto.randomUUID(), tarefa_id: a.p_tarefa, autor_tipo: "escola", autor_nome: "Escola", texto: a.p_texto, criado_em: now() }); save(); return { ok: true }; }
+    if (fn === "portal_nova_solicitacao"){ const t = ins("tarefas", { escola_id: e.id, titulo: a.p_titulo, descricao: a.p_descricao, verba: a.p_verba, origem: "escola", visivel_escola: true, criado_por: "Escola", criado_em: now(), status: "a_fazer", responsaveis: a.p_para ? [a.p_para] : [], arquivos: [] }); save(); return { ok: true, id: t.id }; }
+    if (fn === "portal_comentar"){ const id = crypto.randomUUID(); T("comentarios").push({ id, tarefa_id: a.p_tarefa, autor_tipo: "escola", autor_nome: "Escola", texto: a.p_texto, criado_em: now(), arquivos: [] });
+      const t = T("tarefas").find(x => x.id === a.p_tarefa); if (t && t.status === "concluida") t.status = "a_fazer"; save(); return { ok: true, id }; }
+    if (fn === "portal_demo_anexar"){ const item = { nome: a.nome, path: `${e.id}/apm/${a.p_tarefa}/${Date.now()}_${a.nome}` };
+      const alvo = a.p_comentario ? T("comentarios").find(k => k.id === a.p_comentario) : T("tarefas").find(t => t.id === a.p_tarefa);
+      if (alvo){ alvo.arquivos = [...(alvo.arquivos || []), item]; ins("escola_arquivos", { escola_id: e.id, categoria: "Enviado pela escola", descricao: "Enviado pela escola no portal", nome: a.nome, path: item.path, enviado_por: "Escola (portal)" }); save(); }
+      return { ok: true }; }
     throw new Error("rpc desconhecida " + fn);
   }
 

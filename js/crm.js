@@ -123,6 +123,22 @@ async function boot(){
   S.team = [...names].filter(Boolean).sort();
   renderNav(); window.onhashchange = route; route();
   iniciarNotificacoes();
+  avisoBackup();
+}
+/* lembrete de cópia de segurança a cada 10 dias — aparece só para o gestor geral */
+const BKP_DIAS = 10;
+async function ultimoBackup(){ return (await S.api.select("config", { eq: { chave: "ultimo_backup" } }).catch(() => []))[0]?.valor || null; }
+async function avisoBackup(){
+  document.getElementById("bkpAviso")?.remove();
+  if (!isMaster()) return;
+  const u = await ultimoBackup();
+  const dias = u?.em ? Math.floor((Date.now() - new Date(u.em).getTime()) / 864e5) : null;
+  if (dias !== null && dias < BKP_DIAS) return;
+  const el = document.createElement("div"); el.id = "bkpAviso"; el.className = "notice warn";
+  el.style.cssText = "margin:12px 16px 0;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap";
+  el.innerHTML = `<span>💾 <b>Hora da cópia de segurança.</b> ${dias === null ? "Nenhuma cópia foi feita ainda." : `A última foi há ${dias} dias (${fmtDate(u.em)}).`}</span><a class="btn sm" href="#/config" data-bkp>Fazer agora</a>`;
+  const ct = document.getElementById("content"); ct.parentNode.insertBefore(el, ct);
+  el.querySelector("[data-bkp]").onclick = () => setTimeout(() => document.getElementById("btBkp")?.scrollIntoView({ block: "center" }), 600);
 }
 function setEscolas(list){ S.escolas = list; S.esc = Object.fromEntries(list.map(e => [e.id, e])); }
 /* mensalidade vigente = contrato do ano corrente (base + pacote). Vira sozinha em janeiro para o contrato do novo ano.
@@ -1284,8 +1300,9 @@ async function pgConfig(c){
       <h3 style="margin:0 0 4px">Arquivos da galeria (Balancetes)</h3>
       <p class="small muted" style="margin:0 0 10px">Copia para os <b>Arquivos</b> de cada escola os recibos de ECD/ECF e balancetes que estão na aba "Arquivos" das escolas no quadro Balancetes 2025 do monday (o de 2026 tinha só cópias). Os arquivos passam a ficar guardados no CRM. Pode repetir: o que já foi copiado é pulado.</p>
       <button class="btn sec" id="btGal">Copiar arquivos da galeria</button></div>
-    <div class="card"><h2>Cópia de segurança</h2><p class="small muted">Baixa uma planilha com todos os dados do CRM (escolas, contratos, mensalidades, prestações, contábil, ATA, tarefas e lista de arquivos). As senhas SIG / Web <b>não</b> vão na cópia: ficam só no banco, criptografadas. Guarde o arquivo em local protegido da FAG.</p>
-      <button class="btn" id="btBkp">⬇ Baixar cópia de segurança</button></div>
+    <div class="card"><h2>Cópia de segurança</h2><p class="small muted">Faça a cada 10 dias (o CRM avisa você). São dois downloads: a <b>planilha com todos os dados</b> (escolas, contratos, mensalidades, prestações, contábil, ATA, pendências e tarefas, conversas, histórico) e um <b>ZIP com todos os arquivos</b> (contratos, comprovantes, recibos). As senhas SIG / Web <b>não</b> vão na cópia: ficam só no banco, criptografadas. Guarde os dois em local protegido da FAG.</p>
+      <div id="bkpInfo" class="small" style="margin-bottom:10px"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btBkp">⬇ 1. Baixar planilha de dados</button><button class="btn sec" id="btBkpArq">⬇ 2. Baixar arquivos (ZIP)</button></div></div>
     <div class="card"><h2>Modelo do contrato</h2><div id="modeloInfo" class="small muted">Carregando…</div>
       <p class="small muted">Arquivo Word com os campos entre chaves: {{ANO_CONTRATO}}, {{NOME_DA_ESCOLA}}, {{CNPJ}}, {{NOME_DOS_RESPONSAVEL}}, {{NUMERO_RG}}, {{NUMERO_CPF}}, {{VALOR_ANUAL_NUM}}, {{VALOR_ANUAL_EXT}}, {{VALOR_MENSAL_NUM}}, {{VALOR_MENSAL_EXT}}, {{VALOR_MENSAL_PACTO_NUM}}, {{VALOR_MENSAL_PACTO_EXT}}, {{VIGENCIA_CONTRATO}}. Ao aprovar uma proposta, o contrato sai preenchido em PDF e Word e fica nos Arquivos da escola.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn sec" style="cursor:pointer">⬆ Enviar modelo (.docx)<input type="file" id="modeloUp" accept=".docx" hidden></label>
@@ -1304,7 +1321,7 @@ async function pgConfig(c){
     const b = $("#btBkp"); b.disabled = true; b.textContent = "Gerando…";
     try {
       const X = await xlsx(), wb = X.utils.book_new();
-      const tabelas = ["escolas","contratos","contratos_privado","mensalidades","prestacoes","balancetes","atas","tarefas","comentarios","escola_arquivos","perfis","config"];
+      const tabelas = ["escolas","contratos","contratos_privado","mensalidades","prestacoes","balancetes","atas","tarefas","comentarios","escola_arquivos","perfis","config","historico","auditoria","tarefa_vistas"];
       for (const t of tabelas){
         const rows = (await S.api.select(t).catch(() => [])).map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v && typeof v === "object" ? JSON.stringify(v) : v])));
         X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rows.length ? rows : [{ vazio: "" }]), t.slice(0, 31));
@@ -1312,8 +1329,37 @@ async function pgConfig(c){
       const acc = await S.api.select("escolas_acessos", { cols: "escola_id,sig_login" }).catch(() => []);
       X.utils.book_append_sheet(wb, X.utils.json_to_sheet(acc.length ? acc : [{ vazio: "" }]), "acessos_sem_senha");
       X.writeFile(wb, `backup_crm_fag_escolas_${today()}.xlsx`);
-      audit("backup", "config", null); toast("Cópia de segurança baixada");
+      audit("backup", "config", null);
+      await S.api.upsert("config", [{ chave: "ultimo_backup", valor: { em: new Date().toISOString(), por: S.me.nome } }], "chave").catch(() => {});
+      toast("Planilha de dados baixada. Agora baixe também os arquivos (ZIP)."); avisoBackup(); pintarBkp();
     } catch (e){ toast("Erro: " + e.message); }
-    b.disabled = false; b.textContent = "⬇ Baixar cópia de segurança";
+    b.disabled = false; b.textContent = "⬇ 1. Baixar planilha de dados";
   };
+  // todos os arquivos guardados no CRM, em um ZIP (pastas por escola)
+  $("#btBkpArq").onclick = async () => {
+    const b = $("#btBkpArq"); b.disabled = true;
+    try {
+      const { PizZip } = await import("./vendor/contrato-libs.js");
+      const arqs = (await S.api.select("escola_arquivos", { cols: "escola_id,nome,path" })).filter(a => a.path);
+      const extras = [];   // modelo do contrato e arquivos de pendências/contratos que não estão na lista
+      const mod = await infoModelo().catch(() => null); if (mod?.path) extras.push({ path: mod.path, pasta: "_modelo_do_contrato", nome: mod.nome || "modelo.docx" });
+      const zip = new PizZip(), vistos = new Set(); let ok = 0, falha = 0, bytes = 0;
+      const nomePasta = id => (S.esc[id]?.nome || id || "geral").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80);
+      const lista = [...arqs.map(a => ({ path: a.path, pasta: nomePasta(a.escola_id), nome: a.nome || a.path.split("/").pop() })), ...extras];
+      for (let i = 0; i < lista.length; i++){
+        const a = lista[i]; if (vistos.has(a.path)) continue; vistos.add(a.path);
+        b.textContent = `Baixando ${i + 1} de ${lista.length}…`;
+        try { const r = await fetch(await S.api.files.url(a.path)); if (!r.ok) throw 0; const buf = await r.arrayBuffer(); bytes += buf.byteLength;
+          const base = a.path.split("/").pop(); zip.file(`${a.pasta}/${base}`, buf); ok++; } catch { falha++; }
+      }
+      b.textContent = "Compactando…";
+      baixarBlob(zip.generate({ type: "blob" }), `backup_arquivos_fag_escolas_${today()}.zip`);
+      audit("backup_arquivos", "config", null, { arquivos: ok, falhas: falha });
+      toast(`ZIP baixado: ${ok} arquivo(s), ${(bytes / 1048576).toFixed(1).replace(".", ",")} MB${falha ? ` · ${falha} não encontrado(s)` : ""}`);
+    } catch (e){ toast("Erro: " + e.message); }
+    b.disabled = false; b.textContent = "⬇ 2. Baixar arquivos (ZIP)";
+  };
+  async function pintarBkp(){ const el = $("#bkpInfo"); if (!el) return; const u = await ultimoBackup();
+    el.innerHTML = u ? `Última cópia: <b>${fmtDate(u.em)}</b> por ${esc(u.por || "")} · próxima em <b>${fmtDate(new Date(new Date(u.em).getTime() + 10 * 864e5).toISOString())}</b>` : `<span style="color:var(--bad)">Nenhuma cópia feita ainda.</span>`; }
+  pintarBkp();
 }

@@ -116,6 +116,7 @@ async function boot(){
   S.cfg = cfg[0]?.valor || { ano: 2027, valorGuia: 6, vigencia: "", aberto: true };
   await carregarTravas();
   setEscolas(escolas);
+  await carregarVigentes();
   S.perfis = perfis;
   const names = new Set(perfis.filter(p => p.ativo).map(p => p.nome));
   escolas.forEach(e => (e.responsaveis || []).forEach(n => names.add(n)));
@@ -124,6 +125,13 @@ async function boot(){
   iniciarNotificacoes();
 }
 function setEscolas(list){ S.escolas = list; S.esc = Object.fromEntries(list.map(e => [e.id, e])); }
+/* mensalidade vigente = contrato do ano corrente (base + pacote). Vira sozinha em janeiro para o contrato do novo ano.
+   Sem contrato do ano, usa o valor guardado na escola. */
+async function carregarVigentes(){
+  const cs = await S.api.select("contratos", { eq: { ano: thisYear() } }).catch(() => []);
+  S.vig = Object.fromEntries(cs.filter(x => x.honorario != null && (x.ano < S.cfg?.ano || x.proposta_status === "aprovada" || x.monday_id)).map(x => [x.escola_id, r2(+x.honorario + (+x.pacotes || 0))]));
+}
+const vigente = e => S.vig?.[e.id] ?? (e.honorario != null ? +e.honorario : null);
 const escNome = id => S.esc[id]?.nome || (id ? "?" : "—");
 
 /* =============== NAVEGAÇÃO =============== */
@@ -318,7 +326,7 @@ async function pgEscolas(c){
       { key: "dre", label: "DRE", type: "text", width: 60, editable: E },
       { key: "grupo", label: "Grupo", type: "status", dict: ST.grupo, width: 80, editable: E, battery: true },
       { key: "situacao", label: "Situação", type: "status", dict: { ativa: { label: "Ativa", color: "#63b231" }, "ex-cliente": { label: "Ex-cliente", color: "#a9a9a9" } }, width: 100, editable: E, battery: false },
-      { key: "honorario", label: "Mensalidade", type: "money", width: 110, editable: isMaster() },
+      { key: "_vig", label: "Mensalidade vigente", type: "custom", width: 120, fget: e => vigente(e) ?? "", render: e => vigente(e) != null ? brl(vigente(e)) : `<span class="muted small">–</span>` },
       { key: "responsaveis", label: "Responsáveis", type: "people", width: 120, editable: E },
       ...(tem("acessos") ? [
         { key: "sig_login", label: "SIG – login", type: "custom", width: 150, travavel: true, fget: e => acc[e.id]?.sig_login || "", render: e => acc[e.id]?.sig_login ? `<span class="mono">${esc(acc[e.id].sig_login)}</span> <button class="btn ghost sm" data-cpl="${e.id}" title="Copiar login">⧉</button>` : `<span class="muted small">–</span>` },
@@ -356,7 +364,7 @@ function editarEscola(e, done){
     <div class="grid3">${f("ccm", "CCM")}${f("telefone", "Telefone")}${f("procuracao_validade", "Validade da procuração", "date")}</div>
     ${f("email", "E-mail", "email")}
     <div class="grid3"><div class="field"><label class="f">Grupo${tv("grupo") ? LBL_TRAVA : ""}</label><select class="in" data-k="grupo" ${tv("grupo") ? "disabled" : ""}><option ${e.grupo === "A" ? "selected" : ""}>A</option><option ${e.grupo === "B" ? "selected" : ""}>B</option></select></div>
-      ${isMaster() || n ? f("honorario", "Mensalidade vigente", "number") : ""}
+      ${n ? f("honorario", "Mensalidade inicial", "number") : ""}
       <div class="field"><label class="f">Situação${tv("situacao") ? LBL_TRAVA : ""}</label><select class="in" data-k="situacao" ${tv("situacao") ? "disabled" : ""}><option value="ativa">Ativa</option><option value="ex-cliente" ${e.situacao === "ex-cliente" ? "selected" : ""}>Ex-cliente</option></select></div></div>
     <div class="field"><label class="f">Outros nomes (como aparece no monday, separados por ;)</label><input class="in" data-k="aliases" value="${esc((e.aliases || []).join("; "))}"></div>
     <div class="field"><label class="f">Observações</label><textarea class="in" data-k="obs" rows="2">${esc(e.obs || "")}</textarea></div>
@@ -412,7 +420,7 @@ async function fResumo(fb, e, again){
       : `<p class="muted">Esta escola ainda não tem chave.</p>${edita("escolas") ? `<button class="btn" id="novaK">Gerar chave e link</button>` : ""}`}
     </div>
     <div class="kpis">
-      <div class="kpi"><div class="l">Mensalidade vigente</div><div class="v">${brl(e.honorario)}</div><div class="s">Grupo ${e.grupo || "–"}</div></div>
+      <div class="kpi"><div class="l">Mensalidade vigente ${thisYear()}</div><div class="v">${brl(vigente(e))}</div><div class="s">Grupo ${e.grupo || "–"}</div></div>
       ${tem("mensalidades") ? `<div class="kpi"><div class="l">Em atraso</div><div class="v" style="${atr.length ? "color:var(--bad)" : ""}">${brl(atr.reduce((a, m) => a + (+m.valor || 0), 0))}</div><div class="s">${atr.map(m => compLabel(m.competencia)).join(", ") || "Em dia"}</div></div>` : ""}
       ${tem("tarefas") ? `<div class="kpi"><div class="l">Tarefas abertas</div><div class="v">${tar.filter(t => t.status !== "concluida").length}</div><div class="s">${tar.filter(t => t.origem === "escola" && t.status !== "concluida").length} solicitação(ões) da escola</div></div>` : ""}
       ${tem("prestacoes") ? `<div class="kpi"><div class="l">Prestações ${ano}</div><div class="v">${prest.filter(p => p.status === "Entregue").length}/${prest.filter(p => p.status !== "Não tem").length}</div><div class="s">entregues</div></div>` : ""}
@@ -427,7 +435,7 @@ async function fResumo(fb, e, again){
 async function fDados(fb, e, again){
   fb.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between"><h3>Cadastro</h3>${edita("escolas") ? `<button class="btn sm" id="ed">Editar</button>` : ""}</div>
     <table class="summary" style="width:100%">${[["Nome", e.nome], ["CNPJ", e.cnpj], ["CCM", e.ccm], ["ID interno", e.codigo], ["DRE", e.dre], ["E-mail", e.email], ["Telefone", e.telefone],
-      ["Procuração até", fmtDate(e.procuracao_validade)], ["Grupo", e.grupo], ["Mensalidade vigente", brl(e.honorario)], ["Outros nomes", (e.aliases || []).join("; ")]]
+      ["Procuração até", fmtDate(e.procuracao_validade)], ["Grupo", e.grupo], [`Mensalidade vigente ${thisYear()}`, brl(vigente(e))], ["Outros nomes", (e.aliases || []).join("; ")]]
       .map(([l, v]) => `<tr><td class="muted" style="width:180px;padding:5px 0">${l}</td><td>${esc(v || "–")}</td></tr>`).join("")}</table></div>
     ${tem("acessos") ? `<div class="card"><h3>Acessos (SIG / Senha Web)</h3><p class="small muted">${edita("acessos") ? "Você pode ver e alterar." : "Você pode ver."} Cada consulta fica registrada.</p>
       <div id="acc"><button class="btn sm sec" id="verAcc">Mostrar acessos</button></div></div>` : ""}`;
@@ -482,7 +490,7 @@ async function fMens(fb, e, again){
         <div class="small muted" style="margin-top:8px">Pago no ano: <b>${brl(pago)}</b>${aberto ? ` · Em atraso: <b style="color:var(--bad)">${brl(aberto)}</b>` : ""}</div></div>`; }).join("") || `<div class="card muted">Sem mensalidades lançadas.</div>`);
   await carregarTravasMod("mensalidades");
   $$("[data-m]", fb).forEach(el => { const abrir = () => editarMensalidade(ms.find(m => m.id === el.dataset.m), e, again); el.onclick = abrir; el.onkeydown = ev => { if (ev.key === "Enter") abrir(); }; });
-  $$("[data-novo]", fb).forEach(el => el.onclick = () => editarMensalidade({ escola_id: e.id, competencia: el.dataset.novo, valor: e.honorario, status: "a_receber" }, e, again));
+  $$("[data-novo]", fb).forEach(el => el.onclick = () => editarMensalidade({ escola_id: e.id, competencia: el.dataset.novo, valor: vigente(e), status: "a_receber" }, e, again));
 }
 
 function editarMensalidade(m, e, done){
@@ -903,7 +911,7 @@ function gerarMensalidades(anoAtual, done){
     for (const e of S.escolas.filter(x => x.situacao === "ativa")){
       const ct = cs[e.id]; let valor, ata = false, es = false, guia = false;
       if (ct?.proposta_status === "aprovada"){ valor = r2(+ct.honorario + (+ct.pacotes || 0)); ata = ct.ata; es = e.grupo === "B" && ct.scan; guia = ct.guia; }
-      else if (modo === "base" && ct?.honorario) valor = +ct.honorario; else if (modo === "vig" && e.honorario) valor = +e.honorario; else continue;
+      else if (modo === "base" && ct?.honorario) valor = +ct.honorario; else if (modo === "vig" && vigente(e)) valor = vigente(e); else continue;
       for (let m = 1; m <= 12; m++) novos.push({ escola_id: e.id, competencia: `${ano}-${String(m).padStart(2, "0")}-01`, valor, ata, esc: es, guia, status: "a_receber", responsaveis: e.responsaveis || [] });
     }
     try { const r = await S.api.upsert("mensalidades", novos, "escola_id,competencia", { ignoreDuplicates: true }); md.close(); toast(`${novos.length / 12} escolas × 12 meses processadas`); done(); }

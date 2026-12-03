@@ -150,6 +150,7 @@ function demoApi(){
       return structuredClone({
         escola: { nome: e.nome, cnpj: e.cnpj, grupo: e.grupo }, campanha: cfg,
         atendentes: [{ nome: "Eunice", rotulo: "Nice (Eunice)" }, { nome: "Guilherme Ambrosio", rotulo: "Guilherme" }],
+        faq: T("faq").filter(f => f.publicado !== false).sort((p, q) => (p.ordem || 100) - (q.ordem || 100)).map(f => ({ categoria: f.categoria, pergunta: f.pergunta, resposta: f.resposta })),
         proposta: c ? { mensalidade: c.honorario, status: c.proposta_status, ata: c.ata, scan: c.scan, guia: c.guia, respNome: c.resp_nome, respCpf: c.resp_cpf, respRg: c.resp_rg,
           respCargo: c.resp_cargo, email: c.resp_email, telefone: c.resp_tel, obsEscola: c.obs_escola, obsFag: c.obs_fag, enviadaEm: c.enviada_em,
           pacotes: c.pacotes ?? null, contratoStatus: c.status, contrato: c.proposta_status === "aprovada" ? (c.arquivos || []).find(x => /\.pdf$/i.test(x.path || "")) || null : null } : null,

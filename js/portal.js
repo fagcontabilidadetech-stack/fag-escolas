@@ -55,10 +55,22 @@ function render(){
   const d = P.d;
   const abertas = d.solicitacoes.filter(s => s.status !== "concluida").length;
   const tabs = [d.proposta && ["renovacao", d.proposta.status === "aprovada" ? `Contrato ${d.campanha.ano}` : `Renovação ${d.campanha.ano}`, d.proposta.status === "pendente" || d.proposta.status === "ajuste" ? "!" : ""],
-    ["mensalidades", "Mensalidades", d.mensalidades.length || ""], ["pendencias", "Pendências", d.pendencias.length || ""], ["solicitacoes", "Solicitações", abertas || ""]].filter(Boolean);
+    ["mensalidades", "Mensalidades", d.mensalidades.length || ""], ["pendencias", "Pendências", d.pendencias.length || ""], ["solicitacoes", "Solicitações", abertas || ""], (d.faq || []).length && ["duvidas", "Dúvidas", ""]].filter(Boolean);
   $("#ptabs").innerHTML = tabs.map(([k, l, b]) => `<button class="ptab ${k === P.tab ? "on" : ""}" data-t="${k}">${l}${b !== "" ? `<span class="bd">${b}</span>` : ""}</button>`).join("");
   $$(".ptab").forEach(b => b.onclick = () => { P.tab = b.dataset.t; render(); });
-  ({ renovacao: tRenovacao, mensalidades: tMensalidades, pendencias: tPendencias, solicitacoes: tSolicitacoes })[P.tab]($("#pBody"));
+  ({ renovacao: tRenovacao, mensalidades: tMensalidades, pendencias: tPendencias, solicitacoes: tSolicitacoes, duvidas: tDuvidas })[P.tab]($("#pBody"));
+}
+
+/* ---------- Dúvidas (FAQ) ---------- */
+function tDuvidas(el){
+  const fs = P.d.faq || [], sem = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  el.innerHTML = `<div class="card"><h2>Dúvidas frequentes</h2><input class="in" id="qF" placeholder="🔎 Buscar: pagamento, contrato, chave, documentos…" autocomplete="off"><div id="lF" style="margin-top:10px"></div>
+    <p class="small muted" style="margin:14px 0 0">Não achou? Pergunte em <a href="#" id="irSol">Solicitações</a> que a FAG responde.</p></div>`;
+  const pintar = () => { const q = sem($("#qF").value.trim()); const l = fs.filter(f => !q || sem(f.pergunta + " " + f.resposta + " " + f.categoria).includes(q));
+    const cats = [...new Set(l.map(f => f.categoria))];
+    $("#lF").innerHTML = cats.map(c => `<h3 style="margin:14px 0 4px;font-size:15px">${esc(c)}</h3>${l.filter(f => f.categoria === c).map(f => `<details class="faq"><summary>${esc(f.pergunta)}</summary><div style="white-space:pre-wrap">${esc(f.resposta)}</div></details>`).join("")}`).join("") || `<p class="muted">Nada encontrado para essa busca.</p>`; };
+  $("#qF").oninput = pintar; pintar();
+  $("#irSol").onclick = e => { e.preventDefault(); P.tab = "solicitacoes"; render(); };
 }
 
 /* ---------- Arquivos (baixar / anexar) ---------- */
@@ -109,9 +121,18 @@ function tRenovado(el){
       ${p.contrato ? `${assinado ? `<div class="notice ok">Contrato assinado pela FAG e pela APM. ✔</div>` : `<p style="margin-top:0">${p.contratoStatus === "assinado_fag" ? "O contrato já está <b>assinado pela FAG</b>. Falta só a <b>assinatura da APM</b>:" : "O seu contrato está pronto. Falta a <b>assinatura da APM</b>:"}</p>
           <ol class="small" style="margin:0 0 12px;padding-left:20px;line-height:1.7"><li>Baixe o contrato e assine.</li><li>Devolva o contrato assinado: anexe aqui pelo botão abaixo, ou envie por e-mail ou WhatsApp para a FAG.</li></ol>`}
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-dl="${esc(p.contrato.path)}">⬇ Baixar contrato</button>
-          ${assinado ? "" : `<button class="btn sec" id="btDevolver">📎 Enviar contrato assinado</button>`}</div>`
+          ${assinado ? "" : `<button class="btn sec" id="btGov">✍️ Assinar pelo gov.br</button><button class="btn sec" id="btDevolver">📎 Enviar contrato assinado</button>`}</div>
+          ${assinado ? "" : `<div id="govPasso" class="notice info small" style="display:none;margin-top:12px"><b>Assinar pelo gov.br (sem imprimir)</b>
+            <p style="margin:6px 0">Quem assina é o responsável pela APM, com a conta gov.br dele no nível <b>prata ou ouro</b>.</p>
+            <ol style="margin:0;padding-left:20px;line-height:1.7"><li><a href="#" data-dl="${esc(p.contrato.path)}">Baixe o contrato</a> (PDF).</li>
+              <li>Abra o <a href="https://assinador.iti.br/" target="_blank" rel="noopener"><b>Assinador gov.br</b></a> e entre com o CPF e a senha do gov.br.</li>
+              <li>Envie o PDF do contrato, posicione a assinatura e confirme com o código do aplicativo gov.br.</li>
+              <li>Baixe o PDF assinado.</li>
+              <li>Volte aqui e toque em <b>📎 Enviar contrato assinado</b> para anexar o PDF.</li></ol>
+            <p style="margin:6px 0 0">A assinatura do gov.br tem validade jurídica e não precisa de cartório.</p></div>`}`
         : `<p class="muted" style="margin:0">A FAG está preparando o seu contrato. Assim que estiver pronto, ele aparece aqui para baixar.</p>`}
       ${p.respNome ? `<p class="small muted" style="margin:12px 0 0">Responsável pela APM: <b>${esc(p.respNome)}</b>${p.respCargo ? ` · ${esc(p.respCargo)}` : ""}</p>` : ""}</div>`;
+  $("#btGov")?.addEventListener("click", () => { const g = $("#govPasso"); g.style.display = g.style.display === "none" ? "" : "none"; if (g.style.display === "") g.scrollIntoView({ block: "nearest" }); });
   $("#btDevolver")?.addEventListener("click", () => { P.tab = "solicitacoes"; P.prefill = { titulo: `Contrato ${cfg.ano} assinado pela APM`, descricao: "Segue o contrato assinado pela APM." }; render(); });
 }
 function tRenovacao(el){

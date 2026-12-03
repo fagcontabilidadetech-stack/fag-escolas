@@ -124,6 +124,8 @@ async function boot(){
   renderNav(); window.onhashchange = route; route();
   iniciarNotificacoes();
   avisoBackup();
+  iniciarUso();
+  setTimeout(() => mostrarAvisos(), 1500);
 }
 /* total do mês = mensalidade + cartório + outros extras lançados no mês */
 const totMes = m => r2((+m.valor || 0) + (+m.cartorio || 0) + (+m.extras || 0));
@@ -166,6 +168,10 @@ const PAGES = [
   ["atas", "ATA Bienal", "#9d50dd", "✎", "atas"],
   ["pendencias", "Pendências APM", "#f46e16", "✉", "tarefas"],
   ["tarefas", "Tarefas internas", "#ef3a20", "☰", "tarefas"],
+  ["duvidas", "Dúvidas (FAQ)", "#66c8f0", "?", "tarefas"],
+  ["diretoria", "Painel diretoria", "#22305e", "▤", "diretoria"],
+  ["automacoes", "Automações", "#9d50dd", "⟳", "_master"],
+  ["avisos", "Avisos", "#fabb17", "!", "_master"],
   ["equipe", "Equipe", "#22305e", "☺", "_master"],
   ["config", "Configurações", "#7f5347", "⚙", "_master"],
 ];
@@ -263,7 +269,7 @@ function route(){
   $("#side").classList.remove("open");
   const c = $("#content"); c.innerHTML = `<div class="muted">Carregando…</div>`;
   ({ painel: pgPainel, escolas: pgEscolas, renovacao: pgRenovacao, mensalidades: pgMensalidades, prestacoes: pgPrestacoes,
-     contabil: pgContabil, atas: pgAtas, pendencias: pgPendencias, tarefas: pgTarefas, equipe: pgEquipe, config: pgConfig })[S.page](c)
+     contabil: pgContabil, atas: pgAtas, pendencias: pgPendencias, tarefas: pgTarefas, duvidas: pgDuvidas, diretoria: pgDiretoria, automacoes: pgAutomacoes, avisos: pgAvisos, equipe: pgEquipe, config: pgConfig })[S.page](c)
     .catch(e => { console.error(e); c.innerHTML = `<div class="notice bad">Erro ao carregar: ${esc(e.message)}</div>`; });
 }
 const header = (titulo, extra = "") => `<div class="pg-h"><button class="btn sec sm mtoggle" data-menu>☰</button><h1>${titulo}</h1><div class="sp"></div>${extra}${sinoHTML()}</div>`;
@@ -1263,12 +1269,303 @@ async function abrirTarefa(t, done, modo){
   });
 }
 
+/* =============== AUTOMAÇÕES (pendências que se repetem sozinhas) =============== */
+const TIPO_AUT = { mensal: "Todo mês", anual: "Todo ano", antes_data: "Antes de um prazo" };
+const quandoAut = a => a.tipo === "mensal" ? `todo dia ${a.dia}` : a.tipo === "anual" ? (a.data ? `todo ano em ${fmtDate(a.data).slice(0, 5)}` : "data não definida") : (a.data ? `${a.dias_antes} dias antes de ${fmtDate(a.data)} (lança em ${fmtDate(new Date(new Date(a.data + "T12:00").getTime() - a.dias_antes * 864e5).toISOString().slice(0, 10))})` : "⚠ falta a data do prazo");
+const escolasDaRegra = a => S.escolas.filter(e => e.situacao === "ativa"
+  && (!(a.escolas_filtro?.grupos || []).length || a.escolas_filtro.grupos.includes(e.grupo))
+  && (!(a.escolas_filtro?.dres || []).length || a.escolas_filtro.dres.includes(e.dre))
+  && (!(a.escolas_filtro?.escolas || []).length || a.escolas_filtro.escolas.includes(e.id)));
+
+async function pgAutomacoes(c){
+  const regs = await S.api.select("automacoes", { order: ["criado_em"] }).catch(() => []);
+  c.innerHTML = header("Automações", `<button class="btn" id="btNovaA">+ Nova automação</button>`) +
+    `<p class="small muted" style="margin:-6px 0 12px">O CRM lança as pendências sozinho, todo dia às 6h, para as escolas escolhidas — com o 💬 pronto para avisar pelo WhatsApp. Também cria, 30 dias antes, uma tarefa interna "Renovar procuração" para os responsáveis da escola.</p>
+    <div class="card" style="padding:0;overflow:auto"><table class="bd"><thead><tr><th>Ligada</th><th>Automação</th><th>Quando</th><th>Escolas</th><th>Escola vê?</th><th>Última vez</th><th></th></tr></thead><tbody>
+    ${regs.map(a => `<tr><td><label class="switch"><input type="checkbox" data-on="${a.id}" ${a.ativo ? "checked" : ""}><span></span></label></td>
+      <td><b>${esc(a.nome)}</b><div class="small muted">${esc(a.titulo)}</div></td><td class="small">${esc(quandoAut(a))}</td>
+      <td class="small">${escolasDaRegra(a).length}</td><td class="small">${a.visivel_escola ? "Sim (Pendência APM)" : "Não (interna)"}</td>
+      <td class="small">${a.ultima_execucao ? `${fmtDate(a.ultima_execucao)} · ${a.ultimo_total ?? 0} lançada(s)` : "–"}</td>
+      <td style="white-space:nowrap"><button class="btn sm sec" data-ed="${a.id}">Editar</button> <button class="btn sm sec" data-run="${a.id}">▶ Lançar agora</button> <button class="btn sm sec" data-lote="${a.id}" title="Escolas do último lançamento, com 💬">💬 Lote</button></td></tr>`).join("")
+      || `<tr><td colspan="7" class="muted">Nenhuma automação.</td></tr>`}</tbody></table></div>`;
+  const regra = id => regs.find(a => a.id === id);
+  $("#btNovaA").onclick = () => editarAutomacao({}, () => pgAutomacoes(c));
+  $$("[data-ed]", c).forEach(b => b.onclick = () => editarAutomacao(regra(b.dataset.ed), () => pgAutomacoes(c)));
+  $$("[data-on]", c).forEach(i => i.onchange = async () => {
+    const a = regra(i.dataset.on);
+    if (i.checked && a.tipo === "antes_data" && !a.data){ i.checked = false; return toast("Defina a data do prazo antes de ligar."); }
+    await S.api.update("automacoes", { id: a.id }, { ativo: i.checked }); toast(i.checked ? "Automação ligada" : "Automação desligada"); });
+  $$("[data-run]", c).forEach(b => b.onclick = async () => {
+    const a = regra(b.dataset.run), n = escolasDaRegra(a).length;
+    if (!confirm(`Lançar agora "${a.titulo}" para ${n} escola(s)?${a.visivel_escola ? "\n\nAs escolas já veem no portal." : ""}\nQuem já recebeu neste período não recebe de novo.`)) return;
+    b.disabled = true;
+    try { const r = await S.api.rpc("rodar_automacoes", { p_regra: a.id }); toast(`${r.pendencias} pendência(s) lançada(s)`); await pgAutomacoes(c); if (r.pendencias) loteAutomacao(a); }
+    catch (e){ toast("Não foi possível: " + e.message); b.disabled = false; }
+  });
+  $$("[data-lote]", c).forEach(b => b.onclick = () => loteAutomacao(regra(b.dataset.lote)));
+}
+
+async function loteAutomacao(a){
+  const ts = (await S.api.select("tarefas", { order: ["criado_em", "desc"] })).filter(t => (t.auto_chave || "").startsWith(`auto:${a.id}:`));
+  if (!ts.length) return toast("Esta automação ainda não lançou pendências.");
+  const per = ts[0].auto_chave.split(":")[2], lote = ts.filter(t => t.auto_chave.split(":")[2] === per);
+  const md = modal(`<h2>💬 ${esc(a.nome)}</h2><p class="small muted" style="margin-top:-4px">Lançamento ${esc(per)} · ${lote.length} escola(s). Clique em 💬 para abrir a mensagem de cada escola.</p>
+    <div style="max-height:60vh;overflow:auto"><table class="bd"><tbody>${lote.map(t => `<tr><td>${esc(escNome(t.escola_id))}</td><td>${chip(ST.tarefa, t.status, { cls: "mini" })}</td><td style="text-align:right"><button class="btn sm sec" data-w="${t.id}">💬</button></td></tr>`).join("")}</tbody></table></div>
+    <div style="margin-top:12px"><button class="btn sec" id="cx">Fechar</button></div>`, { wide: true });
+  md.q("#cx").onclick = md.close;
+  md.querySelectorAll("[data-w]").forEach(b => b.onclick = () => { const t = lote.find(x => x.id === b.dataset.w); b.closest("tr").style.opacity = .5; msgPendencia(S.esc[t.escola_id], t); });
+}
+
+function editarAutomacao(a, done){
+  const nova = !a.id; a = { tipo: "mensal", dia: 1, dias_antes: 60, prazo_dias: 10, visivel_escola: true, escolas_filtro: {}, responsaveis: [], ...a };
+  const grupos = [...new Set(S.escolas.map(e => e.grupo).filter(Boolean))].sort(), dres = [...new Set(S.escolas.map(e => e.dre).filter(Boolean))].sort();
+  const ck = (nome, v, lista) => `<label class="pess ${lista.includes(v) ? "on" : ""}"><input type="checkbox" name="${nome}" value="${esc(v)}" ${lista.includes(v) ? "checked" : ""}>${esc(v)}</label>`;
+  const md = modal(`<h2>${nova ? "Nova automação" : "Editar automação"}</h2>
+    <div class="field"><label class="f">Nome (para a equipe)</label><input class="in" id="aN" value="${esc(a.nome || "")}" placeholder="Ex.: Extratos bancários do mês"></div>
+    <div class="grid3"><div class="field"><label class="f">Repetir</label><select class="in" id="aT">${Object.entries(TIPO_AUT).map(([k, l]) => `<option value="${k}" ${a.tipo === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="field" id="fDia"><label class="f">Dia do mês</label><input class="in" id="aD" type="number" min="1" max="31" value="${a.dia || 1}"></div>
+      <div class="field" id="fData"><label class="f" id="lData">Data</label><input class="in" id="aDt" type="date" value="${a.data || ""}"></div>
+      <div class="field" id="fAntes"><label class="f">Quantos dias antes</label><input class="in" id="aA" type="number" min="0" value="${a.dias_antes}"></div>
+      <div class="field" id="fPrazo"><label class="f">Prazo da pendência (dias)</label><input class="in" id="aP" type="number" min="0" value="${a.prazo_dias}"></div></div>
+    <div class="field"><label class="f">Título da pendência <span class="muted small">— use {mes_anterior}, {mes}, {ano}</span></label><input class="in" id="aTi" value="${esc(a.titulo || "")}" placeholder="Ex.: Extratos bancários de {mes_anterior}"></div>
+    <div class="field"><label class="f">Descrição <span class="muted small">— também aceita {prazo}</span></label><textarea class="in" id="aDe" rows="3">${esc(a.descricao || "")}</textarea></div>
+    <div class="field"><label class="f">Para quais escolas <span class="muted small">(nada marcado = todas as ativas)</span></label>
+      <div class="small muted" style="margin:2px 0">Grupo</div><div class="pessoas">${grupos.map(g => ck("g", g, a.escolas_filtro.grupos || [])).join("")}</div>
+      <div class="small muted" style="margin:6px 0 2px">DRE</div><div class="pessoas">${dres.map(d => ck("d", d, a.escolas_filtro.dres || [])).join("")}</div>
+      <div class="small" id="aCnt" style="margin-top:6px"></div></div>
+    <div class="field"><label class="f">Responsáveis na FAG <span class="muted small">(nada marcado = os responsáveis de cada escola)</span></label><div class="pessoas">${S.team.map(n => ck("r", n, a.responsaveis)).join("")}</div></div>
+    <label class="small" style="display:flex;gap:6px;align-items:center;margin:6px 0 12px"><input type="checkbox" id="aV" ${a.visivel_escola ? "checked" : ""}> A escola vê (vira Pendência APM no portal). Desmarcado = tarefa interna da equipe.</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="ok">Salvar</button><button class="btn sec" id="cx">Cancelar</button>${!nova ? `<span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>`, { wide: true });
+  const marcados = n => [...md.querySelectorAll(`input[name=${n}]:checked`)].map(i => i.value);
+  const pintar = () => { const t = md.q("#aT").value;
+    md.q("#fDia").style.display = t === "mensal" ? "" : "none"; md.q("#fData").style.display = t === "mensal" ? "none" : "";
+    md.q("#fAntes").style.display = t === "antes_data" ? "" : "none"; md.q("#fPrazo").style.display = t === "antes_data" ? "none" : "";
+    md.q("#lData").textContent = t === "anual" ? "Dia/mês que repete" : "Data do prazo (ex.: prazo da SME)";
+    md.q("#aCnt").innerHTML = `Vai para <b>${escolasDaRegra({ escolas_filtro: { grupos: marcados("g"), dres: marcados("d") } }).length}</b> escola(s) ativa(s).`; };
+  md.querySelectorAll(".pessoas input").forEach(i => i.onchange = () => { i.closest(".pess").classList.toggle("on", i.checked); pintar(); });
+  md.q("#aT").onchange = pintar; pintar();
+  md.q("#cx").onclick = md.close;
+  md.q("#del")?.addEventListener("click", async () => { if (!confirm("Excluir esta automação? As pendências já lançadas continuam.")) return; await S.api.remove("automacoes", { id: a.id }); md.close(); done(); });
+  md.q("#ok").onclick = async () => {
+    const t = md.q("#aT").value;
+    const d = { nome: md.q("#aN").value.trim(), tipo: t, dia: t === "mensal" ? +md.q("#aD").value || 1 : null, data: t === "mensal" ? null : md.q("#aDt").value || null,
+      dias_antes: +md.q("#aA").value || 0, prazo_dias: +md.q("#aP").value || 0, titulo: md.q("#aTi").value.trim(), descricao: md.q("#aDe").value.trim() || null,
+      escolas_filtro: { grupos: marcados("g"), dres: marcados("d") }, responsaveis: marcados("r"), visivel_escola: md.q("#aV").checked };
+    if (!d.nome || d.titulo.length < 3) return md.q("#er").textContent = "Preencha o nome e o título.";
+    if (t !== "mensal" && !d.data && a.ativo) return md.q("#er").textContent = "Informe a data.";
+    try { if (nova){ d.criado_por = S.me.nome; d.ativo = false; await S.api.insert("automacoes", d); } else await S.api.update("automacoes", { id: a.id }, d); md.close(); toast("Automação salva"); done(); }
+    catch (e){ md.q("#er").textContent = e.message; }
+  };
+}
+
+/* =============== AVISOS (popups para a equipe) =============== */
+const hojeISO = () => today();
+function avisoValeHoje(a, dia = hojeISO()){
+  if (!a.ativo) return false;
+  const d = +dia.slice(8, 10);
+  if (a.modo === "periodo") return (!a.inicio || a.inicio <= dia) && (!a.fim || dia <= a.fim);
+  if (a.modo === "datas") return (a.datas || []).includes(dia);
+  if (a.modo === "mensal") return (a.dias_mes || []).includes(d);
+  return false;
+}
+const avisoParaMim = a => a.para_todos || (a.pessoas || []).some(n => normNome(n) === normNome(S.me.nome)) || (a.papeis || []).includes(S.me.papel);
+const quandoAviso = a => a.modo === "periodo" ? `${a.inicio ? fmtDate(a.inicio) : "sempre"} até ${a.fim ? fmtDate(a.fim) : "sem fim"}` : a.modo === "datas" ? (a.datas || []).map(x => fmtDate(x).slice(0, 5)).join(", ") : `todo mês, dia(s) ${(a.dias_mes || []).join(", ")}`;
+
+async function mostrarAvisos(forcar){
+  if (!S.me) return;
+  const [avs, disp] = await Promise.all([S.api.select("avisos").catch(() => []), S.api.select("aviso_dispensas", { eq: { user_id: S.me.id } }).catch(() => [])]);
+  const fora = new Set(disp.map(x => x.aviso_id)), dia = hojeISO();
+  let lista = avs.filter(a => avisoValeHoje(a) && avisoParaMim(a) && !fora.has(a.id));
+  if (!forcar) lista = lista.filter(a => { try { return !sessionStorage.getItem(`aviso_${a.id}_${dia}`); } catch { return true; } });
+  if (!lista.length) return;
+  lista.forEach(a => { try { sessionStorage.setItem(`aviso_${a.id}_${dia}`, "1"); } catch {} });
+  const md = modal(`<h2>📢 ${lista.length === 1 ? "Aviso" : "Avisos"}</h2>
+    ${lista.map(a => `<div class="notice ${a.cor === "warn" ? "warn" : "info"}" style="margin-bottom:10px"><b>${esc(a.titulo)}</b><div style="white-space:pre-wrap;margin-top:4px">${esc(a.texto)}</div>
+      <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" data-nao="${a.id}"> Não mostrar novamente</label></div>`).join("")}
+    <button class="btn" id="okA">Entendi</button>`);
+  md.q("#okA").onclick = async () => {
+    const ids = [...md.querySelectorAll("[data-nao]:checked")].map(i => i.dataset.nao);
+    if (ids.length) await S.api.insert("aviso_dispensas", ids.map(aviso_id => ({ aviso_id, user_id: S.me.id }))).catch(() => {});
+    md.close();
+  };
+}
+
+async function pgAvisos(c){
+  const avs = await S.api.select("avisos", { order: ["criado_em", "desc"] }).catch(() => []);
+  c.innerHTML = header("Avisos", `<button class="btn sec" id="btVer">Ver como popup</button> <button class="btn" id="btNovoAv">+ Novo aviso</button>`) +
+    `<p class="small muted" style="margin:-6px 0 12px">Os avisos aparecem em janela quando a pessoa entra no CRM, nos dias configurados (uma vez por dia). Quem marcar "Não mostrar novamente" não vê mais aquele aviso.</p>
+    <div class="card" style="padding:0;overflow:auto"><table class="bd"><thead><tr><th>Ativo</th><th>Aviso</th><th>Quando</th><th>Para quem</th><th></th></tr></thead><tbody>
+    ${avs.map(a => `<tr><td><label class="switch"><input type="checkbox" data-on="${a.id}" ${a.ativo ? "checked" : ""}><span></span></label></td>
+      <td><b>${esc(a.titulo)}</b>${avisoValeHoje(a) ? ` <span class="tag" style="background:#e3f6e8">aparece hoje</span>` : ""}<div class="small muted" style="max-width:520px">${esc(a.texto.slice(0, 140))}${a.texto.length > 140 ? "…" : ""}</div></td>
+      <td class="small">${esc(quandoAviso(a))}</td><td class="small">${a.para_todos ? "Todos" : esc([...(a.papeis || []).map(p => PAPEIS[p] || p), ...(a.pessoas || [])].join(", ") || "Ninguém")}</td>
+      <td><button class="btn sm sec" data-ed="${a.id}">Editar</button></td></tr>`).join("") || `<tr><td colspan="5" class="muted">Nenhum aviso.</td></tr>`}</tbody></table></div>`;
+  $("#btNovoAv").onclick = () => editarAviso({}, () => pgAvisos(c));
+  $("#btVer").onclick = () => mostrarAvisos(true).then(() => { if (!$(".modal")) toast("Nenhum aviso para você hoje."); });
+  $$("[data-ed]", c).forEach(b => b.onclick = () => editarAviso(avs.find(a => a.id === b.dataset.ed), () => pgAvisos(c)));
+  $$("[data-on]", c).forEach(i => i.onchange = async () => { await S.api.update("avisos", { id: i.dataset.on }, { ativo: i.checked }); toast(i.checked ? "Aviso ativado" : "Aviso desativado"); });
+}
+
+function editarAviso(a, done){
+  const novo = !a.id; a = { para_todos: true, pessoas: [], papeis: [], modo: "periodo", inicio: today(), fim: "", datas: [], dias_mes: [], ativo: true, cor: "info", ...a };
+  const equipe = [...new Set((S.perfis || []).filter(p => p.ativo && p.nome).map(p => p.nome))].sort();
+  const ck = (nome, v, rot, lista) => `<label class="pess ${lista.includes(v) ? "on" : ""}"><input type="checkbox" name="${nome}" value="${esc(v)}" ${lista.includes(v) ? "checked" : ""}>${esc(rot)}</label>`;
+  const md = modal(`<h2>${novo ? "Novo aviso" : "Editar aviso"}</h2>
+    <div class="field"><label class="f">Título</label><input class="in" id="vT" value="${esc(a.titulo || "")}"></div>
+    <div class="field"><label class="f">Mensagem</label><textarea class="in" id="vX" rows="4">${esc(a.texto || "")}</textarea></div>
+    <div class="grid2"><div class="field"><label class="f">Quando aparece</label><select class="in" id="vM"><option value="periodo" ${a.modo === "periodo" ? "selected" : ""}>Por um período (de… até…)</option><option value="datas" ${a.modo === "datas" ? "selected" : ""}>Em datas específicas</option><option value="mensal" ${a.modo === "mensal" ? "selected" : ""}>Todo mês, em certos dias</option></select></div>
+      <div class="field"><label class="f">Cor</label><select class="in" id="vC"><option value="info" ${a.cor !== "warn" ? "selected" : ""}>Azul (informação)</option><option value="warn" ${a.cor === "warn" ? "selected" : ""}>Amarelo (atenção)</option></select></div></div>
+    <div class="grid2" id="mP"><div class="field"><label class="f">De</label><input class="in" type="date" id="vI" value="${a.inicio || ""}"></div><div class="field"><label class="f">Até <span class="muted small">(vazio = sem fim)</span></label><input class="in" type="date" id="vF" value="${a.fim || ""}"></div></div>
+    <div class="field" id="mD"><label class="f">Datas <span class="muted small">(uma por linha, dd/mm/aaaa)</span></label><textarea class="in" id="vDs" rows="3">${(a.datas || []).map(x => fmtDate(x)).join("\n")}</textarea></div>
+    <div class="field" id="mM"><label class="f">Dias do mês <span class="muted small">(ex.: 1, 2, 3 ou 10-12)</span></label><input class="in" id="vDm" value="${(a.dias_mes || []).join(", ")}"></div>
+    <div class="field"><label class="f">Para quem</label><label class="small" style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><input type="checkbox" id="vTodos" ${a.para_todos ? "checked" : ""}> Toda a equipe</label>
+      <div id="vQuem"><div class="small muted">Por papel</div><div class="pessoas">${Object.entries({ master: "Gestor geral", lider: "Líder", assistente: "Assistente", colaborador: "Colaborador" }).map(([k, l]) => ck("p", k, l, a.papeis)).join("")}</div>
+      <div class="small muted" style="margin-top:6px">Pessoas</div><div class="pessoas">${equipe.map(n => ck("n", n, n, a.pessoas)).join("")}</div></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn" id="ok">Salvar</button><button class="btn sec" id="cx">Cancelar</button>${!novo ? `<button class="btn sec" id="zer" title="Volta a aparecer para quem marcou 'não mostrar novamente'">Mostrar de novo para todos</button><span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>`, { wide: true });
+  const pintar = () => { const m = md.q("#vM").value; md.q("#mP").style.display = m === "periodo" ? "" : "none"; md.q("#mD").style.display = m === "datas" ? "" : "none"; md.q("#mM").style.display = m === "mensal" ? "" : "none"; md.q("#vQuem").style.display = md.q("#vTodos").checked ? "none" : ""; };
+  md.q("#vM").onchange = pintar; md.q("#vTodos").onchange = pintar; pintar();
+  md.querySelectorAll(".pessoas input").forEach(i => i.onchange = () => i.closest(".pess").classList.toggle("on", i.checked));
+  md.q("#cx").onclick = md.close;
+  md.q("#del")?.addEventListener("click", async () => { if (!confirm("Excluir este aviso?")) return; await S.api.remove("avisos", { id: a.id }); md.close(); done(); });
+  md.q("#zer")?.addEventListener("click", async () => { await S.api.remove("aviso_dispensas", { aviso_id: a.id }).catch(() => {}); toast("Pronto: o aviso volta a aparecer para todos"); });
+  md.q("#ok").onclick = async () => {
+    const datas = md.q("#vDs").value.split(/\n|,|;/).map(s => s.trim()).filter(Boolean).map(s => { const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null); });
+    if (datas.includes(null)) return md.q("#er").textContent = "Confira as datas (formato dd/mm/aaaa).";
+    const dias = []; md.q("#vDm").value.split(/[,; ]+/).filter(Boolean).forEach(p => { const [x, y] = p.split("-").map(Number); for (let i = x; i <= (y || x); i++) if (i >= 1 && i <= 31) dias.push(i); });
+    const d = { titulo: md.q("#vT").value.trim(), texto: md.q("#vX").value.trim(), modo: md.q("#vM").value, cor: md.q("#vC").value,
+      inicio: md.q("#vI").value || null, fim: md.q("#vF").value || null, datas, dias_mes: [...new Set(dias)].sort((p, q) => p - q),
+      para_todos: md.q("#vTodos").checked, papeis: [...md.querySelectorAll("input[name=p]:checked")].map(i => i.value), pessoas: [...md.querySelectorAll("input[name=n]:checked")].map(i => i.value) };
+    if (!d.titulo || !d.texto) return md.q("#er").textContent = "Preencha título e mensagem.";
+    if (d.modo === "datas" && !d.datas.length) return md.q("#er").textContent = "Informe pelo menos uma data.";
+    if (d.modo === "mensal" && !d.dias_mes.length) return md.q("#er").textContent = "Informe os dias do mês.";
+    try { if (novo){ d.criado_por = S.me.nome; d.ativo = true; await S.api.insert("avisos", d); } else await S.api.update("avisos", { id: a.id }, d); md.close(); toast("Aviso salvo"); done(); }
+    catch (e){ md.q("#er").textContent = e.message; }
+  };
+}
+
+/* =============== DÚVIDAS (FAQ do portal) =============== */
+async function pgDuvidas(c){
+  const E = edita("tarefas");
+  const fs = (await S.api.select("faq").catch(() => [])).sort((a, b) => a.categoria.localeCompare(b.categoria) || a.ordem - b.ordem);
+  const cats = [...new Set(fs.map(f => f.categoria))];
+  c.innerHTML = header("Dúvidas (FAQ)", E ? `<button class="btn" id="btNovaF">+ Nova pergunta</button>` : "") +
+    `<p class="small muted" style="margin:-6px 0 12px">As perguntas <b>publicadas</b> aparecem para as escolas na aba <b>Dúvidas</b> do portal. Rascunhos ficam só aqui.</p>` +
+    (cats.map(cat => `<div class="card"><h3 style="margin-top:0">${esc(cat)}</h3>${fs.filter(f => f.categoria === cat).map(f => `<details style="border-top:1px solid var(--line);padding:8px 0"><summary style="cursor:pointer;display:flex;justify-content:space-between;gap:8px"><span><b>${esc(f.pergunta)}</b> ${f.publicado ? "" : `<span class="tag" style="background:#fff3cf">rascunho</span>`}</span>${E ? `<button class="btn sm sec" data-ed="${f.id}">Editar</button>` : ""}</summary><div class="small" style="white-space:pre-wrap;margin-top:6px">${esc(f.resposta)}</div><div class="small muted" style="margin-top:4px">${f.atualizado_por ? "Atualizado por " + esc(f.atualizado_por) + " · " : ""}${fmtDate(f.atualizado_em)}</div></details>`).join("")}</div>`).join("") || `<div class="card muted">Nenhuma pergunta ainda.</div>`);
+  const abrir = f => {
+    const nova = !f.id; f = { categoria: cats[0] || "Geral", ordem: 100, publicado: true, ...f };
+    const md = modal(`<h2>${nova ? "Nova pergunta" : "Editar pergunta"}</h2>
+      <div class="grid2"><div class="field"><label class="f">Categoria</label><input class="in" id="fC" list="fCats" value="${esc(f.categoria)}"><datalist id="fCats">${cats.map(x => `<option>${esc(x)}</option>`).join("")}</datalist></div>
+        <div class="field"><label class="f">Ordem <span class="muted small">(menor aparece antes)</span></label><input class="in" id="fO" type="number" value="${f.ordem}"></div></div>
+      <div class="field"><label class="f">Pergunta</label><input class="in" id="fP" value="${esc(f.pergunta || "")}"></div>
+      <div class="field"><label class="f">Resposta</label><textarea class="in" id="fR" rows="6">${esc(f.resposta || "")}</textarea></div>
+      <label class="small" style="display:flex;gap:6px;align-items:center;margin-bottom:12px"><input type="checkbox" id="fPub" ${f.publicado ? "checked" : ""}> Publicada (as escolas veem)</label>
+      <div style="display:flex;gap:8px"><button class="btn" id="ok">Salvar</button><button class="btn sec" id="cx">Cancelar</button>${!nova && isMaster() ? `<span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>`, { wide: true });
+    md.q("#cx").onclick = md.close;
+    md.q("#del")?.addEventListener("click", async () => { if (!confirm("Excluir esta pergunta?")) return; await S.api.remove("faq", { id: f.id }); md.close(); pgDuvidas(c); });
+    md.q("#ok").onclick = async () => {
+      const d = { categoria: md.q("#fC").value.trim() || "Geral", ordem: +md.q("#fO").value || 100, pergunta: md.q("#fP").value.trim(), resposta: md.q("#fR").value.trim(), publicado: md.q("#fPub").checked, atualizado_por: S.me.nome, atualizado_em: new Date().toISOString() };
+      if (d.pergunta.length < 5 || d.resposta.length < 5) return md.q("#er").textContent = "Preencha a pergunta e a resposta.";
+      try { nova ? await S.api.insert("faq", d) : await S.api.update("faq", { id: f.id }, d); md.close(); toast("Salvo"); pgDuvidas(c); } catch (e){ md.q("#er").textContent = e.message; }
+    };
+  };
+  $("#btNovaF")?.addEventListener("click", () => abrir({}));
+  $$("[data-ed]", c).forEach(b => b.onclick = ev => { ev.preventDefault(); abrir(fs.find(f => f.id === b.dataset.ed)); });
+}
+
+/* =============== PAINEL DA DIRETORIA =============== */
+// registra uso do CRM (a cada ~5 min de atividade) para a análise por colaborador
+let _pingEm = 0;
+function iniciarUso(){
+  const ping = () => { if (!S.me || S.api.demo) return; if (Date.now() - ultimoUso > 5 * 60000) return; if (Date.now() - _pingEm < 4.5 * 60000) return; _pingEm = Date.now(); S.api.rpc("registrar_uso", {}).catch(() => {}); };
+  setTimeout(ping, 3000); setInterval(ping, 60000);
+}
+const horasEntre = (a, b) => (new Date(b) - new Date(a)) / 36e5;
+const fmtHoras = h => h == null || isNaN(h) ? "–" : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1).replace(".", ",")} h` : `${(h / 24).toFixed(1).replace(".", ",")} dias`;
+const mediana = v => { if (!v.length) return null; const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+async function dadosDiretoria(mesRef){
+  const ini = mesRef + "-01", fimD = new Date(+mesRef.slice(0, 4), +mesRef.slice(5, 7), 0), fim = `${mesRef}-${String(fimD.getDate()).padStart(2, "0")}`;
+  const [ms, ts, cs, hs, uso] = await Promise.all([
+    S.api.select("mensalidades"), S.api.select("tarefas"),
+    S.api.select("comentarios", { order: ["criado_em"] }).catch(() => []),
+    S.api.select("historico", { gte: { quando: ini } }).catch(() => []),
+    S.api.select("uso_diario", { gte: { dia: ini }, lte: { dia: fim } }).catch(() => [])]);
+  const hojeComp = today().slice(0, 7) + "-01";
+  const ativos = new Set(S.escolas.filter(e => e.situacao === "ativa").map(e => e.id));
+  const atr = ms.filter(m => ativos.has(m.escola_id) && emAtraso(m, hojeComp));
+  const agrupa = chave => { const o = {}; atr.forEach(m => { const k = S.esc[m.escola_id]?.[chave] || "—"; o[k] ??= { v: 0, n: 0, esc: new Set() }; o[k].v += totMes(m); o[k].n++; o[k].esc.add(m.escola_id); });
+    return Object.entries(o).map(([k, x]) => ({ k, v: r2(x.v), n: x.n, e: x.esc.size })).sort((a, b) => b.v - a.v); };
+  const doMes = ms.filter(m => ativos.has(m.escola_id) && m.competencia === ini);
+  const prev = { previsto: somaMes(doMes), recebido: somaMes(doMes.filter(m => m.status === "pago")), aberto: somaMes(doMes.filter(m => m.status !== "pago")),
+    atrasoTotal: somaMes(atr), escolasAtraso: new Set(atr.map(m => m.escola_id)).size,
+    recebidoNoMes: somaMes(ms.filter(m => m.status === "pago" && m.data >= ini && m.data <= fim)) };
+  // solicitações das escolas: tempo até a 1ª resposta da FAG
+  const porTarefa = {}; cs.forEach(k => (porTarefa[k.tarefa_id] ||= []).push(k));
+  const sols = ts.filter(t => t.origem === "escola" && t.criado_em >= ini && t.criado_em <= fim + "T23:59:59");
+  const resp = sols.map(t => { const r = (porTarefa[t.id] || []).find(k => k.autor_tipo === "fag"); return { t, quem: r?.autor_nome, h: r ? horasEntre(t.criado_em, r.criado_em) : null }; });
+  const tempos = resp.filter(x => x.h != null).map(x => x.h);
+  const solic = { total: sols.length, respondidas: tempos.length, semResposta: resp.filter(x => x.h == null && x.t.status !== "concluida").length,
+    media: tempos.length ? tempos.reduce((a, b) => a + b, 0) / tempos.length : null, mediana: mediana(tempos), em24: tempos.filter(h => h <= 24).length };
+  // por pessoa
+  const equipe = (S.perfis || []).filter(p => p.ativo && p.nome);
+  const hojeD = today();
+  const pessoas = equipe.map(p => {
+    const nome = p.nome, n = normNome(nome);
+    const minhas = ts.filter(t => (t.responsaveis || []).some(x => normNome(x) === n || n.startsWith(normNome(x) + " ")));
+    const abertas = minhas.filter(t => t.status !== "concluida"), vencidas = abertas.filter(t => t.prazo && t.prazo < hojeD);
+    const concl = minhas.filter(t => t.concluido_em && t.concluido_em >= ini && t.concluido_em <= fim + "T23:59:59");
+    const conclPrazo = concl.filter(t => !t.prazo || t.concluido_em.slice(0, 10) <= t.prazo).length;
+    const msgs = cs.filter(k => k.autor_tipo === "fag" && normNome(k.autor_nome) === n && k.criado_em >= ini && k.criado_em <= fim + "T23:59:59").length;
+    const criadas = ts.filter(t => normNome(t.criado_por) === n && t.criado_em >= ini && t.criado_em <= fim + "T23:59:59").length;
+    const alteracoes = hs.filter(h => normNome(h.usuario_nome) === n && h.quando <= fim + "T23:59:59").length;
+    const baixas = hs.filter(h => normNome(h.usuario_nome) === n && h.tabela === "mensalidades" && h.depois?.status === "pago" && h.antes?.status !== "pago").length;
+    const u = uso.filter(x => x.user_id === p.id), dias = u.length, horas = u.reduce((a, x) => a + x.pings, 0) * 5 / 60;
+    const meusTempos = resp.filter(x => x.h != null && normNome(x.quem) === n).map(x => x.h);
+    // nota de uso (0 a 100): presença, cumprimento de prazo, uso das ferramentas e pendências em dia
+    const diasUteis = Math.max(1, [...Array(+fim.slice(8))].map((_, i) => new Date(+mesRef.slice(0, 4), +mesRef.slice(5, 7) - 1, i + 1)).filter(d => d.getDay() % 6 && d <= new Date()).length);
+    const pPres = Math.min(1, dias / diasUteis), pPrazo = concl.length ? conclPrazo / concl.length : (abertas.length ? 0.5 : 1);
+    const pFerr = Math.min(1, (msgs + criadas + alteracoes + concl.length) / 40), pDia = abertas.length ? 1 - vencidas.length / abertas.length : 1;
+    const nota = Math.round(100 * (0.25 * pPres + 0.25 * pPrazo + 0.3 * pFerr + 0.2 * pDia));
+    return { nome, papel: p.papel, abertas: abertas.length, vencidas: vencidas.length, concl: concl.length, conclPrazo, msgs, criadas, alteracoes, baixas, dias, horas, diasUteis,
+      ultima: u.length ? u.map(x => x.ultima).sort().pop() : null, tempoResp: meusTempos.length ? mediana(meusTempos) : null, nota };
+  }).sort((a, b) => b.nota - a.nota);
+  return { mesRef, ini, fim, porGrupo: agrupa("grupo"), porDre: agrupa("dre"), prev, solic, pessoas };
+}
+
+async function pgDiretoria(c){
+  const mesRef = pgDiretoria.mes ||= today().slice(0, 7);
+  c.innerHTML = header("Painel da diretoria", `<input class="in" type="month" id="dMes" value="${mesRef}" style="width:auto"> <button class="btn" id="btPdf">📄 Relatório do mês (PDF)</button>`) + `<div class="muted">Carregando…</div>`;
+  const D = await dadosDiretoria(mesRef);
+  const barra = (v, max, cor = "var(--blue)") => `<div style="background:#eef1f6;border-radius:6px;height:8px;min-width:80px"><div style="width:${max ? Math.min(100, v / max * 100) : 0}%;height:8px;border-radius:6px;background:${cor}"></div></div>`;
+  const tabAtr = (lista, rot) => { const max = Math.max(...lista.map(x => x.v), 0); return `<table class="bd"><thead><tr><th>${rot}</th><th style="text-align:right">Em atraso</th><th>Escolas</th><th></th></tr></thead><tbody>${lista.map(x => `<tr><td><b>${esc(x.k)}</b></td><td style="text-align:right">${brl(x.v)}</td><td class="small">${x.e}</td><td style="width:30%">${barra(x.v, max, "var(--bad)")}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">Nada em atraso.</td></tr>`}</tbody></table>`; };
+  const corNota = n => n >= 75 ? "#00c875" : n >= 50 ? "#fdab3d" : "#df2f4a";
+  c.innerHTML = header("Painel da diretoria", `<input class="in" type="month" id="dMes" value="${mesRef}" style="width:auto"> <button class="btn" id="btPdf">📄 Relatório do mês (PDF)</button>`) + `
+    <div class="kpis">
+      <div class="kpi"><div class="l">Previsto ${compLabel(D.ini)}</div><div class="v">${brl(D.prev.previsto)}</div><div class="s">recebido ${brl(D.prev.recebido)} · falta ${brl(D.prev.aberto)}</div></div>
+      <div class="kpi"><div class="l">Recebido no mês (todas as competências)</div><div class="v">${brl(D.prev.recebidoNoMes)}</div><div class="s">pela data da baixa</div></div>
+      <div class="kpi"><div class="l">Inadimplência total</div><div class="v" style="color:var(--bad)">${brl(D.prev.atrasoTotal)}</div><div class="s">${D.prev.escolasAtraso} escola(s) com atraso</div></div>
+      <div class="kpi"><div class="l">Resposta às escolas</div><div class="v">${fmtHoras(D.solic.mediana)}</div><div class="s">mediana · ${D.solic.respondidas}/${D.solic.total} respondidas · ${D.solic.em24} em até 24h${D.solic.semResposta ? ` · <b style="color:var(--bad)">${D.solic.semResposta} sem resposta</b>` : ""}</div></div></div>
+    <div class="grid2"><div class="card"><h3 style="margin-top:0">Inadimplência por grupo</h3>${tabAtr(D.porGrupo, "Grupo")}</div><div class="card"><h3 style="margin-top:0">Inadimplência por DRE</h3>${tabAtr(D.porDre, "DRE")}</div></div>
+    <div class="card"><h3 style="margin-top:0">Pendências por pessoa</h3><table class="bd"><thead><tr><th>Pessoa</th><th>Abertas</th><th>Vencidas</th><th>Concluídas no mês</th><th>No prazo</th></tr></thead><tbody>
+      ${D.pessoas.map(p => `<tr><td><b>${esc(p.nome)}</b></td><td>${p.abertas}</td><td style="${p.vencidas ? "color:var(--bad);font-weight:700" : ""}">${p.vencidas}</td><td>${p.concl}</td><td>${p.concl ? Math.round(p.conclPrazo / p.concl * 100) + "%" : "–"}</td></tr>`).join("")}</tbody></table></div>
+    <div class="card"><h3 style="margin-top:0">Uso do CRM por colaborador</h3>
+      <p class="small muted" style="margin-top:-4px">Nota de 0 a 100: presença no CRM (25%), tarefas concluídas no prazo (25%), uso das ferramentas — mensagens, lançamentos, baixas e alterações (30%) — e pendências em dia (20%). A presença começou a ser medida em 03/12/2026.</p>
+      <div style="overflow:auto"><table class="bd"><thead><tr><th>Pessoa</th><th>Nota</th><th>Dias no CRM</th><th>Tempo de uso</th><th>Mensagens</th><th>Lançou</th><th>Baixas</th><th>Alterações</th><th>Resp. às escolas</th><th>Última atividade</th></tr></thead><tbody>
+      ${D.pessoas.map(p => `<tr><td><b>${esc(p.nome)}</b><div class="small muted">${esc(PAPEIS[p.papel] || p.papel)}</div></td>
+        <td style="min-width:110px"><b style="color:${corNota(p.nota)}">${p.nota}</b>${barra(p.nota, 100, corNota(p.nota))}</td>
+        <td>${p.dias}/${p.diasUteis}</td><td>${fmtHoras(p.horas)}</td><td>${p.msgs}</td><td>${p.criadas}</td><td>${p.baixas}</td><td>${p.alteracoes}</td><td>${fmtHoras(p.tempoResp)}</td><td class="small">${p.ultima ? fmtDate(p.ultima) : "–"}</td></tr>`).join("")}</tbody></table></div></div>`;
+  $("#dMes").onchange = e => { pgDiretoria.mes = e.target.value || today().slice(0, 7); pgDiretoria(c); };
+  $("#btPdf").onclick = async () => { const b = $("#btPdf"); b.disabled = true; b.textContent = "Gerando…";
+    try { const { relatorioPdf } = await ctrMod(); baixarBlob(await relatorioPdf(D, { brl, fmtHoras, compLabel, PAPEIS, gerado: `${fmtDate(new Date().toISOString())} por ${S.me.nome}` }), `Relatorio_FAG_Escolas_${D.mesRef}.pdf`); }
+    catch (e){ toast("Erro: " + e.message); }
+    b.disabled = false; b.textContent = "📄 Relatório do mês (PDF)"; };
+}
+
 /* =============== EQUIPE (só gestor geral) =============== */
-const MODULOS = [["escolas","Escolas"],["acessos","Acessos SIG / Web"],["contratos","Renovação"],["mensalidades","Mensalidades"],["prestacoes","Prestações"],["contabil","Contábil"],["atas","ATA"],["tarefas","Tarefas"]];
+const MODULOS = [["escolas","Escolas"],["acessos","Acessos SIG / Web"],["contratos","Renovação"],["mensalidades","Mensalidades"],["prestacoes","Prestações"],["contabil","Contábil"],["atas","ATA"],["tarefas","Tarefas"],["diretoria","Painel diretoria"]];
 const PRESET = {
-  lider: Object.fromEntries(MODULOS.map(([k]) => [k, "editar"])),
-  assistente: Object.fromEntries(MODULOS.map(([k]) => [k, "editar"])),
-  colaborador: Object.fromEntries(MODULOS.map(([k]) => [k, "ver"])),
+  lider: Object.fromEntries(MODULOS.filter(([k]) => k !== "diretoria").map(([k]) => [k, "editar"])),
+  assistente: Object.fromEntries(MODULOS.filter(([k]) => k !== "diretoria").map(([k]) => [k, "editar"])),
+  colaborador: Object.fromEntries(MODULOS.filter(([k]) => k !== "diretoria").map(([k]) => [k, "ver"])),
 };
 async function pgEquipe(c){
   const ps = await S.api.select("perfis", { order: ["nome"] });

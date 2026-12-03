@@ -475,3 +475,33 @@ export async function gerarContrato(modeloBuf, c, e, cfg){
   const base = `Contrato ${c.ano} - ${e.nome}`.replace(/[\\/:*?"<>|]+/g, " ").trim();
   return { dados, docx, pdf, base };
 }
+
+/* ---------- Relatório mensal da diretoria (PDF com texto) ---------- */
+export async function relatorioPdf(D, { brl, fmtHoras, compLabel, PAPEIS, gerado }){
+  const { pdfMake } = await libs();
+  const fts = await fontes(pdfMake);
+  const azul = "#3560b5", cinza = "#5d6680";
+  const tab = (cab, linhas, larg) => ({ table: { headerRows: 1, widths: larg, body: [cab.map(t => ({ text: t, bold: true, fontSize: 9, color: cinza, fillColor: "#f4f1e6" })), ...linhas] }, layout: { hLineColor: "#e6e0cc", vLineColor: "#e6e0cc" }, margin: [0, 4, 0, 14] });
+  const kpi = (l, v, s) => ({ stack: [{ text: l, fontSize: 8.5, color: cinza }, { text: v, fontSize: 15, bold: true, color: azul, margin: [0, 2, 0, 2] }, { text: s || "", fontSize: 8, color: cinza }], margin: [0, 0, 6, 0] });
+  const h = t => ({ text: t, fontSize: 12.5, bold: true, color: azul, margin: [0, 6, 0, 2] });
+  const def = {
+    pageSize: "A4", pageMargins: [40, 46, 40, 46], defaultStyle: { font: FONTE, fontSize: 9.5 },
+    footer: (p, n) => ({ text: `FAG Escolas · Relatório ${compLabel(D.ini)} · página ${p} de ${n}`, alignment: "center", fontSize: 8, color: cinza, margin: [0, 16, 0, 0] }),
+    content: [
+      { text: "FAG Serviços Contábeis · FAG Escolas", fontSize: 9, color: cinza },
+      { text: `Relatório mensal — ${compLabel(D.ini)}`, fontSize: 18, bold: true, color: "#22305e", margin: [0, 2, 0, 2] },
+      { text: `Gerado em ${gerado}`, fontSize: 8.5, color: cinza, margin: [0, 0, 0, 12] },
+      { columns: [kpi(`Previsto no mês`, brl(D.prev.previsto), `recebido ${brl(D.prev.recebido)} · falta ${brl(D.prev.aberto)}`), kpi("Recebido no mês", brl(D.prev.recebidoNoMes), "pela data da baixa"),
+        kpi("Inadimplência total", brl(D.prev.atrasoTotal), `${D.prev.escolasAtraso} escola(s)`), kpi("Resposta às escolas (mediana)", fmtHoras(D.solic.mediana), `${D.solic.respondidas}/${D.solic.total} respondidas · ${D.solic.em24} em até 24h`)], margin: [0, 0, 0, 10] },
+      h("Inadimplência por grupo"), tab(["Grupo", "Em atraso", "Mensalidades", "Escolas"], D.porGrupo.map(x => [x.k, { text: brl(x.v), alignment: "right" }, x.n, x.e]), ["*", 90, 70, 60]),
+      h("Inadimplência por DRE"), tab(["DRE", "Em atraso", "Mensalidades", "Escolas"], D.porDre.map(x => [x.k, { text: brl(x.v), alignment: "right" }, x.n, x.e]), ["*", 90, 70, 60]),
+      h("Solicitações das escolas"), { text: `${D.solic.total} solicitação(ões) no mês · ${D.solic.respondidas} respondidas · tempo médio ${fmtHoras(D.solic.media)} · mediana ${fmtHoras(D.solic.mediana)} · ${D.solic.semResposta} ainda sem resposta.`, margin: [0, 2, 0, 12] },
+      h("Pendências por pessoa"), tab(["Pessoa", "Abertas", "Vencidas", "Concluídas no mês", "No prazo"], D.pessoas.map(p => [p.nome, p.abertas, p.vencidas, p.concl, p.concl ? Math.round(p.conclPrazo / p.concl * 100) + "%" : "–"]), ["*", 50, 55, 80, 50]),
+      h("Uso do CRM por colaborador"), { text: "Nota 0–100: presença no CRM (25%), tarefas concluídas no prazo (25%), uso das ferramentas (30%) e pendências em dia (20%).", fontSize: 8, color: cinza },
+      tab(["Pessoa", "Nota", "Dias", "Uso", "Mensagens", "Lançou", "Baixas", "Alterações", "Resp. escolas"],
+        D.pessoas.map(p => [{ stack: [p.nome, { text: PAPEIS[p.papel] || p.papel, fontSize: 7.5, color: cinza }] }, { text: String(p.nota), bold: true, color: p.nota >= 75 ? "#0a8f4f" : p.nota >= 50 ? "#b7791f" : "#c62828" }, `${p.dias}/${p.diasUteis}`, fmtHoras(p.horas), p.msgs, p.criadas, p.baixas, p.alteracoes, fmtHoras(p.tempoResp)]),
+        ["*", 32, 36, 46, 52, 40, 38, 52, 56]),
+    ],
+  };
+  return await new Promise((ok, erro) => { try { pdfMake.createPdf(def, null, fts).getBlob(ok); } catch (e){ erro(e); } });
+}

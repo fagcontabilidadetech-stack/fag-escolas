@@ -154,7 +154,7 @@ function demoApi(){
           respCargo: c.resp_cargo, email: c.resp_email, telefone: c.resp_tel, obsEscola: c.obs_escola, obsFag: c.obs_fag, enviadaEm: c.enviada_em,
           pacotes: c.pacotes ?? null, contratoStatus: c.status, contrato: c.proposta_status === "aprovada" ? (c.arquivos || []).find(x => /\.pdf$/i.test(x.path || "")) || null : null } : null,
         mensalidades: T("mensalidades").filter(m => m.escola_id === e.id && ["a_receber","em_atraso","cobrado"].includes(m.status) && m.competencia <= mes)
-          .sort((x, y) => x.competencia.localeCompare(y.competencia)).map(m => ({ competencia: m.competencia, valor: m.valor, status: m.status })),
+          .sort((x, y) => x.competencia.localeCompare(y.competencia)).map(m => ({ competencia: m.competencia, valor: m.valor, cartorio: m.cartorio, extras: m.extras, extrasDesc: m.extras_desc, status: m.status })),
         pendencias: tarefas.filter(t => t.visivel_escola && t.origem === "interna" && t.status !== "concluida").map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, prazo: t.prazo, status: t.status, arquivos: (t.arquivos || []).filter(x => x.path) })),
         solicitacoes: tarefas.filter(t => t.origem === "escola" || t.visivel_escola).sort((x, y) => (y.criado_em || "").localeCompare(x.criado_em || ""))
           .map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, verba: t.verba, status: t.status, criadoEm: t.criado_em, origem: t.origem, para: t.responsaveis || [], arquivos: (t.arquivos || []).filter(x => x.path),

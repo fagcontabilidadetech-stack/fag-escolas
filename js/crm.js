@@ -125,6 +125,11 @@ async function boot(){
   iniciarNotificacoes();
   avisoBackup();
 }
+/* total do mês = mensalidade + cartório + outros extras lançados no mês */
+const totMes = m => r2((+m.valor || 0) + (+m.cartorio || 0) + (+m.extras || 0));
+const somaMes = lista => r2(lista.reduce((a, m) => a + totMes(m), 0));
+const detalheMes = m => { const p = []; if (+m.cartorio) p.push(`cartório ${brl(m.cartorio)}`); if (+m.extras) p.push(`${m.extras_desc || "extras"} ${brl(m.extras)}`); return p.length ? ` (mensalidade ${brl(m.valor)} + ${p.join(" + ")})` : ""; };
+
 /* lembrete de cópia de segurança a cada 10 dias — aparece só para o gestor geral */
 const BKP_DIAS = 10;
 async function ultimoBackup(){ return (await S.api.select("config", { eq: { chave: "ultimo_backup" } }).catch(() => []))[0]?.valor || null; }
@@ -292,11 +297,11 @@ async function pgPainel(c){
   const doMes = mens.filter(m => m.competencia === mesAtual);
   const fimMes = new Date(+hoje.slice(0, 4), +hoje.slice(5, 7), 1).toISOString().slice(0, 10);
   const baixas = mens.filter(m => m.status === "pago" && m.data && m.data >= mesAtual && m.data < fimMes);
-  const recebido = baixas.reduce((a, m) => a + (+m.valor || 0) + (+m.cartorio || 0), 0);
-  const previsto = doMes.reduce((a, m) => a + (+m.valor || 0), 0);
+  const recebido = somaMes(baixas);
+  const previsto = somaMes(doMes);
   const atraso = mens.filter(m => emAtraso(m, mesAtual));
-  const atrasoTot = atraso.reduce((a, m) => a + (+m.valor || 0), 0);
-  const porEscola = {}; atraso.forEach(m => { porEscola[m.escola_id] ??= { v: 0, n: 0 }; porEscola[m.escola_id].v += +m.valor || 0; porEscola[m.escola_id].n++; });
+  const atrasoTot = somaMes(atraso);
+  const porEscola = {}; atraso.forEach(m => { porEscola[m.escola_id] ??= { v: 0, n: 0 }; porEscola[m.escola_id].v += totMes(m); porEscola[m.escola_id].n++; });
   const abertas = tar.filter(t => t.status !== "concluida");
   const vencidas = abertas.filter(t => t.prazo && t.prazo < hoje);
   const novasSol = tar.filter(t => t.origem === "escola" && t.status === "a_fazer");
@@ -418,8 +423,8 @@ async function msgCobranca(e){
   const hojeComp = today().slice(0, 7) + "-01";
   const ms = (await S.api.select("mensalidades", { eq: { escola_id: e.id }, order: ["competencia"] })).filter(m => emAtraso(m, hojeComp));
   if (!ms.length) return toast("Esta escola não tem mensalidade em atraso.");
-  const tot = ms.reduce((a, m) => a + (+m.valor || 0), 0);
-  const t = `Olá! Aqui é a FAG Serviços Contábeis.\n\n${ms.length === 1 ? "Consta em aberto a mensalidade" : "Constam em aberto as mensalidades"} da *${e.nome}*:\n\n${ms.map(m => `• ${compLabel(m.competencia)} — ${brl(m.valor)}`).join("\n")}\n\n*Total: ${brl(tot)}*\n\nSe já foi pago, por favor nos envie o comprovante para darmos baixa. Se precisar do boleto ou de outra forma de pagamento, é só avisar.\n\nObrigado!${ASS}`;
+  const tot = somaMes(ms);
+  const t = `Olá! Aqui é a FAG Serviços Contábeis.\n\n${ms.length === 1 ? "Consta em aberto a mensalidade" : "Constam em aberto as mensalidades"} da *${e.nome}*:\n\n${ms.map(m => `• ${compLabel(m.competencia)} — ${brl(totMes(m))}${detalheMes(m)}`).join("\n")}\n\n*Total: ${brl(tot)}*\n\nSe já foi pago, por favor nos envie o comprovante para darmos baixa. Se precisar do boleto ou de outra forma de pagamento, é só avisar.\n\nObrigado!${ASS}`;
   return mensagemWhats("Aviso de mensalidade em atraso", t, e.id);
 }
 
@@ -493,7 +498,7 @@ async function fResumo(fb, e, again){
     </div>
     <div class="kpis">
       <div class="kpi"><div class="l">Mensalidade vigente ${thisYear()}</div><div class="v">${brl(vigente(e))}</div><div class="s">Grupo ${e.grupo || "–"}</div></div>
-      ${tem("mensalidades") ? `<div class="kpi"><div class="l">Em atraso</div><div class="v" style="${atr.length ? "color:var(--bad)" : ""}">${brl(atr.reduce((a, m) => a + (+m.valor || 0), 0))}</div><div class="s">${atr.map(m => compLabel(m.competencia)).join(", ") || "Em dia"}</div></div>` : ""}
+      ${tem("mensalidades") ? `<div class="kpi"><div class="l">Em atraso</div><div class="v" style="${atr.length ? "color:var(--bad)" : ""}">${brl(somaMes(atr))}</div><div class="s">${atr.map(m => compLabel(m.competencia)).join(", ") || "Em dia"}</div></div>` : ""}
       ${tem("tarefas") ? `<div class="kpi"><div class="l">Tarefas abertas</div><div class="v">${tar.filter(t => t.status !== "concluida").length}</div><div class="s">${tar.filter(t => t.origem === "escola" && t.status !== "concluida").length} solicitação(ões) da escola</div></div>` : ""}
       ${tem("prestacoes") ? `<div class="kpi"><div class="l">Prestações ${ano}</div><div class="v">${prest.filter(p => p.status === "Entregue").length}/${prest.filter(p => p.status !== "Não tem").length}</div><div class="s">entregues</div></div>` : ""}
     </div>
@@ -562,13 +567,13 @@ async function fMens(fb, e, again){
   const anos = [...new Set([...ms.map(m => m.competencia.slice(0, 4)), ...(E ? [String(thisYear())] : [])])].sort().reverse();
   const hojeComp = today().slice(0, 7) + "-01";
   const atrasadas = ms.filter(m => emAtraso(m, hojeComp));
-  fb.innerHTML = (atrasadas.length ? `<div class="notice warn small" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span>${atrasadas.length} mensalidade(s) em atraso · <b>${brl(atrasadas.reduce((a, m) => a + (+m.valor || 0), 0))}</b></span><button class="btn sm" id="waCob">💬 Mensagem de cobrança</button></div>` : "") +
+  fb.innerHTML = (atrasadas.length ? `<div class="notice warn small" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span>${atrasadas.length} mensalidade(s) em atraso · <b>${brl(somaMes(atrasadas))}</b></span><button class="btn sm" id="waCob">💬 Mensagem de cobrança</button></div>` : "") +
     (E ? `<p class="small muted" style="margin-top:0">Toque no mês para <b>dar baixa</b> ou alterar. Mês sem lançamento: toque em <b>+</b> para criar.</p>` : "") +
     (anos.map(a => { const doAno = ms.filter(m => m.competencia.startsWith(a));
-      const pago = doAno.filter(m => m.status === "pago").reduce((s, m) => s + (+m.valor || 0), 0);
-      const aberto = doAno.filter(m => emAtraso(m, hojeComp)).reduce((s, m) => s + (+m.valor || 0), 0);
+      const pago = somaMes(doAno.filter(m => m.status === "pago"));
+      const aberto = somaMes(doAno.filter(m => emAtraso(m, hojeComp)));
       return `<div class="card"><h3>${a}</h3><div class="mgrid">${MESES.map((mm, i) => { const comp = `${a}-${String(i + 1).padStart(2, "0")}-01`; const m = doAno.find(x => x.competencia === comp);
-        if (m) return `<div class="mcel ${E ? "ed" : ""}" ${E ? `data-m="${m.id}" role="button" tabindex="0"` : ""}><div class="muted">${mm}</div>${chip(ST.mensalidade, m.status, { cls: "mini" })}<div>${m.valor != null ? Number(m.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : ""}</div>${m.status === "pago" && m.data ? `<div class="muted" style="font-size:10.5px">${fmtDate(m.data).slice(0, 5)}${m.forma ? " · " + esc(m.forma) : ""}</div>` : ""}</div>`;
+        if (m) return `<div class="mcel ${E ? "ed" : ""}" ${E ? `data-m="${m.id}" role="button" tabindex="0"` : ""}><div class="muted">${mm}</div>${chip(ST.mensalidade, m.status, { cls: "mini" })}<div>${m.valor != null ? totMes(m).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : ""}</div>${+m.cartorio || +m.extras ? `<div class="muted" style="font-size:10px" title="${esc(detalheMes(m).trim())}">+ ${+m.cartorio ? "cart." : ""}${+m.cartorio && +m.extras ? "/" : ""}${+m.extras ? "extra" : ""}</div>` : ""}${m.status === "pago" && m.data ? `<div class="muted" style="font-size:10.5px">${fmtDate(m.data).slice(0, 5)}${m.forma ? " · " + esc(m.forma) : ""}</div>` : ""}</div>`;
         return `<div class="mcel"><div class="muted">${mm}</div>${E ? `<button class="btn sm ghost" data-novo="${comp}" title="Lançar ${mm}/${a}">+</button>` : "–"}</div>`; }).join("")}</div>
         <div class="small muted" style="margin-top:8px">Pago no ano: <b>${brl(pago)}</b>${aberto ? ` · Em atraso: <b style="color:var(--bad)">${brl(aberto)}</b>` : ""}</div></div>`; }).join("") || `<div class="card muted">Sem mensalidades lançadas.</div>`);
   await carregarTravasMod("mensalidades");
@@ -588,7 +593,10 @@ function editarMensalidade(m, e, done){
       <div class="field"><label class="f">Data da baixa${lb("data")}</label><input class="in" id="mDt" data-k="data" ${dis("data")} type="date" value="${m.data || ""}"></div>
       <div class="field"><label class="f">Forma de pagamento${lb("forma")}</label><select class="in" id="mFm" data-k="forma" ${dis("forma")}>${opt(DICT_FORMA, m.forma, true)}</select></div>
       <div class="field"><label class="f">Cartório (R$)${lb("cartorio")}</label><input class="in" id="mCt" data-k="cartorio" ${dis("cartorio")} type="number" step="0.01" inputmode="decimal" value="${m.cartorio ?? ""}"></div>
+      <div class="field"><label class="f">Outros extras no mês (R$)${lb("extras")}</label><input class="in" id="mEx" data-k="extras" ${dis("extras")} type="number" step="0.01" inputmode="decimal" value="${m.extras ?? ""}"></div>
+      <div class="field"><label class="f">Qual serviço extra?${lb("extras_desc")}</label><input class="in" id="mExD" data-k="extras_desc" ${dis("extras_desc")} maxlength="80" placeholder="Ex.: 2ª via de documento, taxa…" value="${esc(m.extras_desc || "")}"></div>
       <div class="field"><label class="f">Pacotes no mês</label><div style="display:flex;gap:14px;padding-top:8px">${[["ata","ATA"],["esc","Escan."],["guia","Guias"]].map(([k, l]) => `<label class="small"><input type="checkbox" id="mP_${k}" data-k="${k}" ${m[k] ? "checked" : ""} ${dis(k)}> ${l}${lb(k)}</label>`).join("")}</div></div></div>
+    <div class="notice small" id="mTot" style="background:#eef3fc;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"></div>
     <div class="field"><label class="f">Observação${lb("obs")}</label><input class="in" id="mOb" data-k="obs" ${dis("obs")} value="${esc(m.obs || "")}"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="ok">Salvar</button><button class="btn sec" id="cx">Cancelar</button></div><div class="err" id="er"></div>`);
   md.q("#cx").onclick = md.close;
@@ -596,7 +604,7 @@ function editarMensalidade(m, e, done){
   const num = s => s === "" ? null : +s;
   const salvar = async () => {
     const p = { status: md.q("#mSt").value, valor: num(md.q("#mVl").value), data: md.q("#mDt").value || null, forma: md.q("#mFm").value || null,
-      cartorio: num(md.q("#mCt").value), obs: md.q("#mOb").value.trim() || null, ata: md.q("#mP_ata").checked, esc: md.q("#mP_esc").checked, guia: md.q("#mP_guia").checked };
+      cartorio: num(md.q("#mCt").value), extras: num(md.q("#mEx").value), extras_desc: md.q("#mExD").value.trim() || null, obs: md.q("#mOb").value.trim() || null, ata: md.q("#mP_ata").checked, esc: md.q("#mP_esc").checked, guia: md.q("#mP_guia").checked };
     if (p.status === "pago" && !p.data && !tv("data")) p.data = today();
     if (!novo) Object.keys(p).forEach(k => { if (tv(k)) delete p[k]; });   // colunas travadas não são alteradas
     md.q("#ok").disabled = true;
@@ -606,6 +614,9 @@ function editarMensalidade(m, e, done){
       md.close(); toast(p.status === "pago" ? "Baixa registrada" : "Mensalidade salva"); done();
     } catch (err){ md.q("#er").textContent = "Não foi possível salvar: " + err.message; md.q("#ok").disabled = false; }
   };
+  const pintarTot = () => { const t = { valor: num(md.q("#mVl").value), cartorio: num(md.q("#mCt").value), extras: num(md.q("#mEx").value), extras_desc: md.q("#mExD").value.trim() };
+    md.q("#mTot").innerHTML = `<span>Total do mês${detalheMes(t) ? `<span class="muted">${esc(detalheMes(t))}</span>` : ""}</span><b>${brl(totMes(t))}</b>`; };
+  ["#mVl", "#mCt", "#mEx", "#mExD"].forEach(s => md.q(s).addEventListener("input", pintarTot)); pintarTot();
   md.q("#ok").onclick = salvar;
   md.q("#bxHoje")?.addEventListener("click", () => { md.q("#mSt").value = "pago"; md.q("#mDt").value = today(); salvar(); });
 }
@@ -721,13 +732,13 @@ async function ligarModeloContrato(){
 }
 
 /* =============== HISTÓRICO DE ALTERAÇÕES (com desfazer) =============== */
-const ROTULO_CAMPO = { status: "Status", valor: "Valor", data: "Data da baixa", forma: "Forma", cartorio: "Cartório", ata: "ATA", esc: "Escaneamento", guia: "Guias",
+const ROTULO_CAMPO = { status: "Status", valor: "Valor", data: "Data da baixa", forma: "Forma", cartorio: "Cartório", extras: "Extras", extras_desc: "Descrição do extra", ata: "ATA", esc: "Escaneamento", guia: "Guias",
   obs: "Observação", responsaveis: "Responsável", competencia: "Competência", arquivos: "Arquivos", sig_login: "SIG – login", sig_senha_cripto: "SIG – senha", senha_web_cripto: "Senha Web" };
 function valorCampo(k, v){
   if (k.endsWith("_cripto")) return v ? "•••• (preenchida)" : "(vazia)";
   if (v === null || v === undefined || v === "") return "—";
   if (k === "status") return ST.mensalidade[v]?.label || v;
-  if (k === "valor" || k === "cartorio") return brl(v);
+  if (k === "valor" || k === "cartorio" || k === "extras") return brl(v);
   if (k === "data") return fmtDate(v);
   if (k === "competencia") return compLabel(v);
   if (typeof v === "boolean") return v ? "✓ sim" : "não";
@@ -989,13 +1000,13 @@ async function pgMensalidades(c, ano){
   const ms = await S.api.select("mensalidades", { gte: { competencia: `${ano}-01-01` }, lte: { competencia: `${ano}-12-01` } });
   const rows = ms.filter(m => S.esc[m.escola_id]).map(m => ({ ...m, _nome: escNome(m.escola_id) })).sort((a, b) => a._nome.localeCompare(b._nome));
   const anos = [thisYear() - 1, thisYear(), thisYear() + 1, S.cfg.ano];
-  const pago = rows.filter(r => r.status === "pago").reduce((a, r) => a + (+r.valor || 0), 0), tot = rows.reduce((a, r) => a + (+r.valor || 0), 0);
+  const pago = somaMes(rows.filter(r => r.status === "pago")), tot = somaMes(rows);
   const hojeComp = today().slice(0, 7) + "-01";
   const atr = rows.filter(r => emAtraso(r, hojeComp));
   c.innerHTML = header("Mensalidades", `${anoSel("selAno", anos, ano)} ${isMaster() ? `<button class="btn sec" id="btHist">🕑 Histórico</button>` : ""} ${E ? `<button class="btn" id="btGerar">Gerar mensalidades</button>` : ""}`) + `
     <div class="kpis"><div class="kpi"><div class="l">Previsto ${ano}</div><div class="v">${brl(tot)}</div><div class="s">${rows.length} lançamentos</div></div>
       <div class="kpi"><div class="l">Recebido</div><div class="v">${brl(pago)}</div><div class="s">${tot ? Math.round(pago / tot * 100) : 0}% do previsto</div></div>
-      <div class="kpi"><div class="l">Em atraso</div><div class="v" style="color:var(--bad)">${brl(atr.reduce((a, r) => a + (+r.valor || 0), 0))}</div><div class="s">${atr.length} mensalidade(s)</div></div>
+      <div class="kpi"><div class="l">Em atraso</div><div class="v" style="color:var(--bad)">${brl(somaMes(atr))}</div><div class="s">${atr.length} mensalidade(s)</div></div>
       <div class="kpi"><div class="l">Pacotes no ano</div><div class="v">${rows.filter(r => r.ata).length} · ${rows.filter(r => r.esc).length} · ${rows.filter(r => r.guia).length}</div><div class="s">ATA · Escaneamento · Guias</div></div></div>
     <div id="bd"></div>`;
   $("#selAno").onchange = () => pgMensalidades(c, +$("#selAno").value);
@@ -1042,8 +1053,10 @@ function gerarMensalidades(anoAtual, done){
 const colsMens = E => [
   { key: "ata", label: "ATA", type: "check", width: 50, editable: E }, { key: "esc", label: "Esc", type: "check", width: 50, editable: E }, { key: "guia", label: "Guia", type: "check", width: 50, editable: E },
   { key: "cartorio", label: "Cartório", type: "money", width: 90, editable: E },
+  { key: "extras", label: "Extras", type: "money", width: 90, editable: E },
   { key: "forma", label: "Forma", type: "status", dict: DICT_FORMA, width: 100, editable: E, clearable: true, battery: false },
-  { key: "valor", label: "Valor", type: "money", width: 100, editable: E },
+  { key: "valor", label: "Mensalidade", type: "money", width: 100, editable: E },
+  { key: "_tot", label: "Total do mês", type: "custom", width: 110, fget: r => totMes(r), render: r => `<b>${brl(totMes(r))}</b>` },
   { key: "status", label: "Status", type: "status", dict: ST.mensalidade, width: 120, editable: E },
   { key: "data", label: "Data", type: "date", width: 100, editable: E },
   { key: "obs", label: "Obs.", type: "text", width: 160, editable: E }];

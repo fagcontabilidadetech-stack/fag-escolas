@@ -173,9 +173,10 @@ async function enviar(){
 
 /* ---------- Mensalidades em aberto ---------- */
 function tMensalidades(el){
-  const ms = P.d.mensalidades; const tot = ms.reduce((a, m) => a + (+m.valor || 0), 0);
+  const ms = P.d.mensalidades; const totM = m => r2((+m.valor || 0) + (+m.cartorio || 0) + (+m.extras || 0)); const tot = ms.reduce((a, m) => a + totM(m), 0);
+  const det = m => { const x = []; if (+m.cartorio) x.push(`Cartório ${brl(m.cartorio)}`); if (+m.extras) x.push(`${esc(m.extrasDesc || "Serviço extra")} ${brl(m.extras)}`); return x.length ? `<small class="muted" style="display:block">Mensalidade ${brl(m.valor)} + ${x.join(" + ")}</small>` : ""; };
   el.innerHTML = `<div class="card"><h2>Mensalidades em aberto</h2>
-    ${ms.length ? `<ul class="list">${ms.map(m => `<li><span><b>${compLabel(m.competencia)}</b></span><span>${chip(ST.mensalidade, m.status)} &nbsp;<b>${brl(m.valor)}</b></span></li>`).join("")}</ul>
+    ${ms.length ? `<ul class="list">${ms.map(m => `<li><span><b>${compLabel(m.competencia)}</b>${det(m)}</span><span>${chip(ST.mensalidade, m.status)} &nbsp;<b>${brl(totM(m))}</b></span></li>`).join("")}</ul>
       <div class="valbox y"><div class="t">Total em aberto</div><div class="v">${brl(tot)}</div></div>
       <p class="small muted">Já pagou? Envie o comprovante em <b>Solicitações</b> (anexando o arquivo) que a FAG dá baixa.</p>`
       : `<div class="notice ok">Tudo em dia! Nenhuma mensalidade em aberto. 🎉</div>`}</div>`;

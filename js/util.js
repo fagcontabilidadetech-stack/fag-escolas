@@ -3,6 +3,8 @@ export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 export const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+/* valor redondo: centavos abaixo de 0,50 arredondam para baixo; 0,50 ou mais, para cima */
+export const arred = n => Math.floor(r2(n) + 0.5);
 export const brl = n => (n == null || n === "") ? "–" : "R$ " + Number(n).toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 export const onlyDig = s => String(s || "").replace(/\D/g, "");
 export const fmtCpf = s => { const d = onlyDig(s).slice(0,11); return d.replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d{1,2})$/,"$1-$2"); };

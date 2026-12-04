@@ -1,6 +1,6 @@
 // ===================== CRM FAG Escolas =====================
 import { getApi } from "./api.js";
-import { $, $$, esc, r2, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js";
 import { Board, kanban, battery, popover, closePop } from "./board.js";
 import { abrirImportador } from "./importador.js";
 
@@ -914,8 +914,8 @@ async function pgRenovacao(c){
   const ano = S.cfg.ano;
   const [cs, priv] = await Promise.all([S.api.select("contratos", { eq: { ano } }), isMaster() ? S.api.select("contratos_privado") : []]);
   const pv = Object.fromEntries(priv.map(p => [p.contrato_id, p]));
-  const calc = x => { const e = S.esc[x.escola_id] || {}; const m = r2((+x.honorario || 0) / 12);
-    const ad = r2((x.ata ? m : 0) + (e.grupo === "B" && x.scan ? m : 0) + (x.guia ? +S.cfg.valorGuia : 0)); return { m, ad, total: r2((+x.honorario || 0) + ad) }; };
+  const calc = x => { const e = S.esc[x.escola_id] || {}; const m = arred((+x.honorario || 0) / 12);
+    const ad = r2((x.ata ? m : 0) + (e.grupo === "B" && x.scan ? m : 0) + (x.guia ? arred(+S.cfg.valorGuia) : 0)); return { m, ad, total: r2((+x.honorario || 0) + ad) }; };
   const rows = cs.filter(x => S.esc[x.escola_id]).map(x => ({ ...x, _nome: escNome(x.escola_id), _grupo: S.esc[x.escola_id].grupo, _ant: pv[x.id]?.honorario_ant ?? null, _total: x.proposta_status === "pendente" ? null : calc(x).total }));
   const n = rows.length, cnt = s => rows.filter(r => r.proposta_status === s).length;
   c.innerHTML = header(`Renovação ${ano}`, `${isMaster() ? `<button class="btn sec" id="btExp">Exportar aprovadas (.xlsx)</button>` : ""}<button class="btn sec" id="btKeys">Exportar chaves e links</button>`) + `
@@ -941,7 +941,7 @@ async function pgRenovacao(c){
       { key: "acoes", label: "", type: "custom", width: 160, render: r => `${r.proposta_status !== "pendente" ? `<button class="btn sm" data-an="${r.id}">${isMaster() && r.proposta_status === "enviada" ? "Analisar" : "Ver"}</button>` : ""} ${S.esc[r.escola_id]?.chave ? `<a class="btn sm sec" href="${linkEscola(S.esc[r.escola_id].chave)}" target="_blank" rel="noopener">Preencher</a>` : ""} ${r.proposta_status === "pendente" || r.proposta_status === "aprovada" ? `<button class="btn sm sec" data-wa="${r.id}" title="${r.proposta_status === "aprovada" ? "Mensagem: contrato disponível" : "Mensagem: renovação disponível"}">💬</button>` : ""}` },
     ],
     onOpen: r => fichaEscola(r.escola_id, "contratos"),
-    onEdit: async (r, key, v) => { await S.api.update("contratos", { id: r.id }, { [key]: v }); if (key === "honorario" && r._total != null) r._total = calc(r).total; },
+    onEdit: async (r, key, v) => { if (key === "honorario" && v != null && v !== "") { v = arred(+v); r.honorario = v; } await S.api.update("contratos", { id: r.id }, { [key]: v }); if (key === "honorario" && r._total != null) r._total = calc(r).total; },
     afterRender: el => {
       $$("[data-an]", el).forEach(b => b.onclick = () => analisarProposta(rows.find(r => r.id === b.dataset.an), calc, () => pgRenovacao(c)));
       $$("[data-wa]", el).forEach(b => b.onclick = ev => { ev.stopPropagation(); const r = rows.find(x => x.id === b.dataset.wa), e = S.esc[r.escola_id];
@@ -957,7 +957,7 @@ async function pgRenovacao(c){
 }
 function analisarProposta(r, calc, done){
   const e = S.esc[r.escola_id]; const v = calc(r); const m = isMaster();
-  const linhas = [["Mensalidade base", +r.honorario], r.ata && ["Alteração de ATAs, Estatuto e DBE", v.m], (e.grupo === "B" && r.scan) && ["Notas escaneadas para o SEI", v.m], r.guia && ["Recálculo de guias e TFE", +S.cfg.valorGuia]].filter(Boolean);
+  const linhas = [["Mensalidade base", +r.honorario], r.ata && ["Alteração de ATAs, Estatuto e DBE", v.m], (e.grupo === "B" && r.scan) && ["Notas escaneadas para o SEI", v.m], r.guia && ["Recálculo de guias e TFE", arred(+S.cfg.valorGuia)]].filter(Boolean);
   const md = modal(`<div style="display:flex;justify-content:space-between;gap:10px"><h2>${esc(e.nome)}</h2>${chip(ST.proposta, r.proposta_status)}</div>
     ${m && r._ant ? `<div class="notice info small">Ano anterior ${brl(r._ant)} → base ${brl(r.honorario)} (${((r.honorario / r._ant - 1) * 100).toFixed(1).replace(".", ",")}%) · total com pacote ${brl(v.total)} (${((v.total / r._ant - 1) * 100).toFixed(1).replace(".", ",")}%)</div>` : ""}
     <table class="list" style="width:100%">${linhas.map(([l, x]) => `<tr><td style="padding:6px 0">${l}</td><td style="text-align:right"><b>${brl(x)}</b></td></tr>`).join("")}<tr><td style="padding:8px 0;font-size:16px"><b>Total</b></td><td style="text-align:right;font-size:18px"><b>${brl(v.total)}</b></td></tr></table>

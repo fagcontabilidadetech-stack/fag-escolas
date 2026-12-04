@@ -1,6 +1,6 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
 import { getApi } from "./api.js";
-import { $, $$, esc, r2, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
 const SERV = {
@@ -102,7 +102,7 @@ const nomesArq = inp => [...(inp?.files || [])];
 const rotuloArq = inp => { const n = nomesArq(inp).length; return n ? `${n} arquivo(s)` : "📎 Anexar"; };
 
 /* ---------- Renovação ---------- */
-function calc(base, grupo){ const m = r2(base / 12); const g = r2(P.d.campanha.valorGuia);
+function calc(base, grupo){ const m = arred(base / 12); const g = arred(P.d.campanha.valorGuia);
   const ad = r2((P.sel.ata ? m : 0) + (grupo === "B" && P.sel.scan ? m : 0) + (P.sel.guia ? g : 0)); return { m, g, total: r2(base + ad) }; }
 function tRenovado(el){
   const p = P.d.proposta, cfg = P.d.campanha, g = P.d.escola.grupo;

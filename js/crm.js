@@ -337,6 +337,9 @@ async function pgPainel(c){
   $$("[data-tar]", c).forEach(a => a.onclick = e => { e.preventDefault(); abrirTarefa(tar.find(t => t.id === a.dataset.tar)); });
 }
 
+/* exclusão em lote nos quadros (o banco só deixa o gestor geral excluir) */
+const excluirLote = t => isMaster() ? async rs => { const ok = new Set((await S.api.removeMany(t, rs.map(r => r.id))).map(x => x.id)); return rs.filter(r => ok.has(r.id)); } : undefined;
+
 /* =============== ESCOLAS =============== */
 async function pgEscolas(c){
   const E = edita("escolas");
@@ -1028,7 +1031,7 @@ async function pgMensalidades(c, ano){
       ...colsMens(E),
     ],
     onOpen: r => fichaEscola(r.escola_id, "mensalidades"),
-    onEdit: salvarMens,
+    onEdit: salvarMens, onBulkDelete: excluirLote("mensalidades"), afterBulk: () => pgMensalidades(c, ano),
   });
   if ($("#btGerar")) $("#btGerar").onclick = () => gerarMensalidades(ano, () => pgMensalidades(c, ano));
   $("#btHist")?.addEventListener("click", () => abrirHistorico("mensalidades", () => pgMensalidades(c, ano)));
@@ -1106,7 +1109,7 @@ async function pgPrestacoes(c, prog, ano){
   new Board($("#bd"), {
     rows, team: S.team, groupBy: r => r.referencia, groupLabel: k => `${prog} ${ano} – ${k}`, searchText: r => r._nome, columns: cols,
     onOpen: r => fichaEscola(r.escola_id, "prestacoes"),
-    onEdit: salvarPrest,
+    onEdit: salvarPrest, onBulkDelete: excluirLote("prestacoes"),
     afterRender: el => { if (prog === "PDDE") pddeMini(el); },
   });
   if ($("#btNovo")) $("#btNovo").onclick = () => criarParaTodas("prestacoes", { programa: prog, ano }, prog === "PTRF" ? "Referência (ex.: 3º Repasse)" : "Referência (Básico, Estrutura, Qualidade…)", ref => ({ referencia: ref, status: "Não iniciado" }), "escola_id,ano,programa,referencia", () => pgPrestacoes(c, prog, ano));
@@ -1132,7 +1135,7 @@ async function pgContabil(c, ano){
   $("#selAno").onchange = () => pgContabil(c, +$("#selAno").value);
   new Board($("#bd"), { rows, team: S.team, groupLabel: () => `Balancete ${ano}`, groupBy: () => ano, searchText: r => r._nome,
     columns: [{ key: "_nome", label: "Escola", type: "name", width: 250, sub: subAnexo(nArq, ano, "Balancete") }, { key: "responsaveis", label: "Responsável", type: "people", width: 100, editable: E }, ...colsBal(E)],
-    onOpen: r => fichaEscola(r.escola_id, "contabil"), onEdit: (r, k, v) => S.api.update("balancetes", { id: r.id }, { [k]: v }),
+    onOpen: r => fichaEscola(r.escola_id, "contabil"), onEdit: (r, k, v) => S.api.update("balancetes", { id: r.id }, { [k]: v }), onBulkDelete: excluirLote("balancetes"),
     afterRender: el => ligarAnexos(el, () => pgContabil(c, ano)) });
   if ($("#btNovo")) $("#btNovo").onclick = () => criarParaTodas("balancetes", { ano }, null, () => ({ rep1: "Não iniciado", rep2: "Não iniciado", rep3: "Não iniciado", pdde: "Não iniciado" }), "escola_id,ano", () => pgContabil(c, ano));
 }
@@ -1146,7 +1149,7 @@ async function pgAtas(c, ano){
   $("#selAno").onchange = () => pgAtas(c, +$("#selAno").value);
   new Board($("#bd"), { rows, groupBy: () => ano, groupLabel: () => `Escolas – ${ano}`, searchText: r => r._nome,
     columns: [{ key: "_nome", label: "Escola", type: "name", width: 250, sub: subAnexo(nArq, ano, "Recibo de cartório") }, ...colsAta(E)],
-    onOpen: r => fichaEscola(r.escola_id, "contabil"), onEdit: (r, k, v) => S.api.update("atas", { id: r.id }, { [k]: v }),
+    onOpen: r => fichaEscola(r.escola_id, "contabil"), onEdit: (r, k, v) => S.api.update("atas", { id: r.id }, { [k]: v }), onBulkDelete: excluirLote("atas"),
     afterRender: el => ligarAnexos(el, () => pgAtas(c, ano)) });
   if ($("#btNovo")) $("#btNovo").onclick = () => criarParaTodas("atas", { ano: thisYear() + 1 }, null, () => ({ arquivo_status: "Não recebido", documentos_status: "Não feito" }), "escola_id,ano", () => pgAtas(c));
 }
@@ -1188,7 +1191,8 @@ async function pgTarefas(c, modo = "int"){
       { key: "prazo", label: "Prazo", type: "date", width: 100, editable: E },
       ...(apm ? [{ key: "_anx", label: "Anexos", type: "custom", width: 70, fget: r => r._anx, render: r => r._anx ? `📎 ${r._anx}` : `<span class="muted small">–</span>` }] : [])],
     onOpen: r => abrirTarefa(r, self, modo),
-    onEdit: async (r, k, v) => { const p = { [k]: v }; if (k === "status") p.concluido_em = v === "concluida" ? new Date().toISOString() : null; await S.api.update("tarefas", { id: r.id }, p); if (k === "status") atualizarBadges(); } });
+    onEdit: async (r, k, v) => { const p = { [k]: v }; if (k === "status") p.concluido_em = v === "concluida" ? new Date().toISOString() : null; await S.api.update("tarefas", { id: r.id }, p); if (k === "status") atualizarBadges(); },
+    onBulkDelete: excluirLote("tarefas"), afterBulk: () => atualizarBadges() });
 }
 
 // sobe anexos da FAG (pendência ou mensagem); nas pendências APM também ficam nos Arquivos da escola

@@ -38,7 +38,8 @@ addEventListener("scroll", esconderTip, true);
 
 export class Board {
   constructor(el, opts){
-    this.el = el; this.o = { rowKey: "id", collapsed: new Set(), ...opts }; this.q = "";
+    this.el = el; this.o = { rowKey: "id", collapsed: new Set(), ...opts }; this.q = ""; this.sel = new Set(); this._ultimo = null;
+    this.selOn = opts.selecionavel ?? !opts.semFerramentas;
     this.fkey = "fag_filtros_" + (opts.id || location.hash.replace(/\W/g, "") || "q") + "_" + opts.columns.map(c => c.key).join(".");
     try { const f = opts.semFerramentas ? {} : JSON.parse(localStorage.getItem(this.fkey)) || {}; this.rules = f.rules || []; this.modo = f.modo || "e"; } catch { this.rules = []; this.modo = "e"; }
     if (opts.lembrarGrupos){ try { const g = JSON.parse(localStorage.getItem(this.fkey + "_grp")); if (g) this.o.collapsed = new Set(g); } catch {} }
@@ -116,6 +117,78 @@ export class Board {
     const r = btn.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left)) + "px"; pop.style.top = (r.bottom + 6) + "px";
   }
   set rows(r){ this.o.rows = r; this.render(); }
+  chave(r){ return String(r[this.o.rowKey]); }
+  selecionados(){ return (this.o.rows || []).filter(r => this.sel.has(this.chave(r))); }
+  podeEditar(c, r){ return !this.travada(c) && c.editable && (typeof c.editable !== "function" || c.editable(r)); }
+  colsLote(){ const rs = this.selecionados();
+    return this.o.columns.filter(c => ["status","people","check","date","text","num","money"].includes(c.type) && rs.some(r => this.podeEditar(c, r))); }
+  barraSelecao(visiveis){
+    this.el.querySelector(".bd-selbar")?.remove();
+    const n = this.sel.size; if (!this.selOn || !n) return;
+    const faltam = visiveis.filter(r => !this.sel.has(this.chave(r))).length;
+    const bar = document.createElement("div"); bar.className = "bd-selbar";
+    bar.innerHTML = `<span class="bd-seln">${n}</span><b>${n === 1 ? "item selecionado" : "itens selecionados"}</b>
+      ${faltam ? `<button class="btn ghost sm" data-sb="todos">Selecionar todos os ${visiveis.length}</button>` : ""}
+      <span style="flex:1"></span>
+      ${this.colsLote().length ? `<button class="btn sm" data-sb="alt">✎ Alterar campo</button>` : ""}
+      ${this.o.onBulkDelete ? `<button class="btn sm bad" data-sb="del">🗑 Excluir</button>` : ""}
+      <button class="btn sm sec" data-sb="x" title="Limpar seleção">✕</button>`;
+    this.el.append(bar);
+    bar.querySelector('[data-sb="todos"]')?.addEventListener("click", () => { visiveis.forEach(r => this.sel.add(this.chave(r))); this.render(); });
+    bar.querySelector('[data-sb="x"]').onclick = () => { this.sel.clear(); this.render(); };
+    bar.querySelector('[data-sb="alt"]')?.addEventListener("click", e => this.abrirLote(e.currentTarget));
+    bar.querySelector('[data-sb="del"]')?.addEventListener("click", async () => {
+      const rs = this.selecionados(); if (!rs.length) return;
+      if (!confirm(`Excluir ${rs.length} ${rs.length === 1 ? "item" : "itens"}?\n\nEssa ação não pode ser desfeita.`)) return;
+      try { const ok = await this.o.onBulkDelete(rs);
+        const fora = new Set((ok || rs).map(r => this.chave(r)));
+        if (this.o.rows) this.o.rows = this.o.rows.filter(r => !fora.has(this.chave(r)));
+        this.sel.clear(); this.render();
+        const nao = rs.length - fora.size; toast(`${fora.size} excluído(s)` + (nao ? ` · ${nao} sem permissão para excluir` : ""));
+        this.o.afterBulk?.();
+      } catch (err){ toast("Não foi possível excluir: " + err.message); }
+    });
+  }
+  abrirLote(btn){
+    const cols = this.colsLote();
+    const pop = popover(btn, `<div class="f-box" style="min-width:260px"><b>Alterar em ${this.sel.size} ${this.sel.size === 1 ? "item" : "itens"}</b>
+      <div class="field" style="margin-top:8px"><label class="f">Campo</label><select class="in" id="lC">${cols.map((c, i) => `<option value="${i}">${esc(c.label || c.key)}</option>`).join("")}</select></div>
+      <div id="lV"></div></div>`);
+    const draw = () => {
+      const c = cols[+pop.querySelector("#lC").value]; const box = pop.querySelector("#lV");
+      if (c.type === "status") box.innerHTML = `<div class="pop-st">${Object.entries(c.dict).map(([k, d]) => `<button data-v="${esc(k)}" style="background:${d.color}">${esc(d.label)}</button>`).join("")}${c.clearable ? `<button data-v="" style="background:#e9e4d2;color:#555">Limpar</button>` : ""}</div>`;
+      else if (c.type === "check") box.innerHTML = `<div style="display:flex;gap:8px"><button class="btn sm" data-v="1">✓ Marcar</button><button class="btn sm sec" data-v="0">Desmarcar</button></div>`;
+      else if (c.type === "people"){ const team = [...new Set([...(this.o.team || []), ...this.selecionados().flatMap(r => (c.get ? c.get(r) : r[c.key]) || [])])].sort();
+        box.innerHTML = `<div class="pop-pp" style="padding:0">${team.map(n => `<label><input type="checkbox" value="${esc(n)}"> ${esc(n)}</label>`).join("") || "<span class='muted small'>Cadastre a equipe em Equipe.</span>"}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" data-pm="add">Adicionar</button><button class="btn sm sec" data-pm="rem">Remover</button><button class="btn sm sec" data-pm="set">Substituir</button></div>`; }
+      else { const t = c.type === "date" ? "date" : (c.type === "num" || c.type === "money") ? "number" : "text";
+        box.innerHTML = `<input class="in" id="lIn" type="${t}" ${t === "number" ? 'step="0.01"' : ""} placeholder="deixe vazio para limpar"><button class="btn sm" id="lOk" style="margin-top:8px">Aplicar</button>`; }
+      box.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { closePop(); this.aplicarLote(c, () => c.type === "check" ? b.dataset.v === "1" : (b.dataset.v || null)); });
+      box.querySelectorAll("[data-pm]").forEach(b => b.onclick = () => { const sel = [...box.querySelectorAll("input:checked")].map(i => i.value); const m = b.dataset.pm; closePop();
+        this.aplicarLote(c, r => { const atual = (c.get ? c.get(r) : r[c.key]) || [];
+          return m === "set" ? sel : m === "add" ? [...new Set([...atual, ...sel])] : atual.filter(x => !sel.includes(x)); }); });
+      box.querySelector("#lOk")?.addEventListener("click", () => { const i = box.querySelector("#lIn"); let v = i.value;
+        if (i.type === "number") v = v === "" ? null : Number(v); else if (i.type === "date") v = v || null; else v = v.trim() || null;
+        closePop(); this.aplicarLote(c, () => v); });
+    };
+    const pos = () => { const r = btn.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)) + "px";
+      pop.style.top = Math.max(8, r.top - pop.offsetHeight - 8) + "px"; };
+    pop.querySelector("#lC").onchange = () => { draw(); pos(); }; draw(); pos();
+  }
+  async aplicarLote(c, valor){
+    const rs = this.selecionados().filter(r => this.podeEditar(c, r)); let ok = 0, erro = null; const fila = [...rs];
+    toast(`Alterando ${rs.length}…`);
+    const um = async r => { const old = c.get ? c.get(r) : r[c.key]; const nv = valor(r);
+      if (JSON.stringify(old ?? null) === JSON.stringify(nv ?? null)) { ok++; return; }
+      if (!c.set) r[c.key] = nv; else c.set(r, nv);
+      try { await this.o.onEdit(r, c.key, nv, c); ok++; this.o.afterEdit?.(r, c); }
+      catch (err){ erro = err; if (!c.set) r[c.key] = old; else c.set(r, old); } };
+    await Promise.all(Array.from({ length: Math.min(6, fila.length) }, async () => { while (fila.length) await um(fila.shift()); }));
+    this.render();
+    const ign = this.sel.size - rs.length;
+    toast(`${c.label || c.key}: alterado em ${ok} de ${rs.length}` + (ign ? ` · ${ign} sem permissão ou travado(s)` : "") + (erro ? ` · erro: ${erro.message}` : ""));
+    this.o.afterBulk?.();
+  }
   cell(row, c){
     const v = c.get ? c.get(row) : row[c.key];
     const ed = !this.travada(c) && c.editable && (typeof c.editable !== "function" || c.editable(row));
@@ -156,12 +229,14 @@ export class Board {
         if (c.type === "check") return `<td class="c small muted">${g.rows.filter(r => c.get ? c.get(r) : r[c.key]).length}</td>`;
         return "<td></td>";
       }).join("");
+      const sk = this.selOn; const nSel = g.rows.filter(r => this.sel.has(this.chave(r))).length;
+      const thSel = sk ? `<th class="sel"><input type="checkbox" data-sall="${gi}" title="Selecionar todos deste grupo" ${g.rows.length && nSel === g.rows.length ? "checked" : ""} ${nSel && nSel < g.rows.length ? "data-meio" : ""}></th>` : "";
       return `<div class="bd-group" style="--gc:${color}">
         ${g.label != null ? `<div class="bd-gh" data-g="${esc(g.key)}"><span class="arr">${col ? "▸" : "▾"}</span> <b>${esc(g.label)}</b> <span class="muted small">${g.rows.length} ${g.rows.length === 1 ? "item" : "itens"}</span></div>` : ""}
-        ${col ? "" : `<div class="bd-wrap"><table class="bd"><thead><tr>${cols.map(c => `<th style="${c.width ? `width:${c.width}px;min-width:${c.width}px` : ""}" class="${["money","num"].includes(c.type) ? "n" : ""} ${this.travada(c) ? "trv" : ""}">${esc(c.label)}${(c.editable || c.travavel) && this.o.travas ? ` <button class="lk" data-lk="${esc(c.key)}" title="${this.travada(c) ? "Coluna travada – clique para destravar" : "Travar coluna"}" ${this.o.podeTravar ? "" : "disabled"}>${this.travada(c) ? "🔒" : "🔓"}</button>` : ""}</th>`).join("")}</tr></thead>
-        <tbody>${g.rows.map(r => `<tr data-k="${esc(r[o.rowKey])}">${cols.map((c, ci) => `<td data-c="${ci}" class="${["money","num"].includes(c.type) ? "n" : ""} ${["status","check","people","date"].includes(c.type) ? "c" : ""} ${c.editable ? "ed" : ""}">${this.cell(r, c)}</td>`).join("")}</tr>`).join("")
-          || `<tr><td colspan="${cols.length}" class="muted small">Nada por aqui.</td></tr>`}</tbody>
-        ${g.rows.length && o.summary !== false ? `<tfoot><tr>${sums}</tr></tfoot>` : ""}</table></div>`}
+        ${col ? "" : `<div class="bd-wrap"><table class="bd"><thead><tr>${thSel}${cols.map(c => `<th style="${c.width ? `width:${c.width}px;min-width:${c.width}px` : ""}" class="${["money","num"].includes(c.type) ? "n" : ""} ${this.travada(c) ? "trv" : ""}">${esc(c.label)}${(c.editable || c.travavel) && this.o.travas ? ` <button class="lk" data-lk="${esc(c.key)}" title="${this.travada(c) ? "Coluna travada – clique para destravar" : "Travar coluna"}" ${this.o.podeTravar ? "" : "disabled"}>${this.travada(c) ? "🔒" : "🔓"}</button>` : ""}</th>`).join("")}</tr></thead>
+        <tbody>${g.rows.map(r => `<tr data-k="${esc(r[o.rowKey])}" class="${sk && this.sel.has(this.chave(r)) ? "on" : ""}">${sk ? `<td class="sel"><input type="checkbox" data-sk="${esc(r[o.rowKey])}" ${this.sel.has(this.chave(r)) ? "checked" : ""}></td>` : ""}${cols.map((c, ci) => `<td data-c="${ci}" class="${["money","num"].includes(c.type) ? "n" : ""} ${["status","check","people","date"].includes(c.type) ? "c" : ""} ${c.editable ? "ed" : ""}">${this.cell(r, c)}</td>`).join("")}</tr>`).join("")
+          || `<tr><td colspan="${cols.length + (sk ? 1 : 0)}" class="muted small">Nada por aqui.</td></tr>`}</tbody>
+        ${g.rows.length && o.summary !== false ? `<tfoot><tr>${sk ? "<td></td>" : ""}${sums}</tr></tfoot>` : ""}</table></div>`}
       </div>`;
     }).join("");
     this.el.innerHTML = head + (tables || `<div class="card muted">${o.emptyText || "Nenhum registro."}</div>`);
@@ -172,7 +247,20 @@ export class Board {
     $$(".bd-gh", this.el).forEach(h => h.onclick = () => { const k = h.dataset.g; o.collapsed.has(k) ? o.collapsed.delete(k) : o.collapsed.add(k);
       if (o.lembrarGrupos) try { localStorage.setItem(this.fkey + "_grp", JSON.stringify([...o.collapsed])); } catch {}
       this.render(); });
-    this.el.querySelectorAll("tbody td").forEach(td => td.onclick = e => this.click(e, td));
+    this.el.querySelectorAll("tbody td[data-c]").forEach(td => td.onclick = e => this.click(e, td));
+    if (this.selOn){
+      const vis = gs.flatMap(g => g.rows); const ordem = vis.map(r => this.chave(r));
+      this.el.querySelectorAll("[data-meio]").forEach(i => i.indeterminate = true);
+      this.el.querySelectorAll("td.sel").forEach(td => td.onclick = e => { if (e.target.tagName !== "INPUT") td.querySelector("input").click(); });
+      this.el.querySelectorAll("[data-sk]").forEach(cb => cb.onclick = e => { const k = cb.dataset.sk; const marcar = cb.checked;
+        if (e.shiftKey && this._ultimo != null){ const a = ordem.indexOf(this._ultimo), b = ordem.indexOf(k);
+          if (a >= 0 && b >= 0) ordem.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => marcar ? this.sel.add(x) : this.sel.delete(x)); }
+        marcar ? this.sel.add(k) : this.sel.delete(k); this._ultimo = k; this.render(); });
+      this.el.querySelectorAll("[data-sall]").forEach(cb => cb.onclick = () => { const g = gs[+cb.dataset.sall];
+        const todos = g.rows.every(r => this.sel.has(this.chave(r))); g.rows.forEach(r => todos ? this.sel.delete(this.chave(r)) : this.sel.add(this.chave(r))); this.render(); });
+      const existe = new Set((o.rows || []).map(r => this.chave(r))); [...this.sel].forEach(k => existe.has(k) || this.sel.delete(k));
+      this.barraSelecao(vis);
+    }
     this.el.querySelectorAll("[data-lk]").forEach(b => b.onclick = async e => { e.stopPropagation(); if (!o.podeTravar) return;
       const k = b.dataset.lk; const t = new Set(o.travas); t.has(k) ? t.delete(k) : t.add(k);
       try { await o.onTravar?.([...t]); o.travas = t; this.render(); } catch (err){ toast("Não foi possível salvar a trava: " + err.message); } });

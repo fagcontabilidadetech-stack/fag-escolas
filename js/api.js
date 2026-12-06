@@ -32,6 +32,7 @@ async function supabaseApi(){
       let out = []; for (let i = 0; i < rows.length; i += 500) out = out.concat(chk(await sb.from(t).upsert(rows.slice(i, i + 500), { onConflict, ignoreDuplicates }).select()));
       return out; },
     async remove(t, match){ let q = sb.from(t).delete(); for (const [k, v] of Object.entries(match)) q = q.eq(k, v); return chk(await q); },
+    async removeMany(t, ids, col = "id"){ const out = []; for (let i = 0; i < ids.length; i += 100) out.push(...(chk(await sb.from(t).delete().in(col, ids.slice(i, i + 100)).select(col)) || [])); return out; },
     async fn(nome, body){ const { data, error } = await sb.functions.invoke(nome, { body });
       if (error){ let msg = error.message; try { const j = await error.context.json(); msg = j.erro || msg; } catch {} throw new Error(msg); }
       if (data?.erro) throw new Error(data.erro); return data; },
@@ -111,6 +112,7 @@ function demoApi(){
       save(); return structuredClone(out);
     },
     async remove(t, match){ fresh(); db[t] = T(t).filter(x => !Object.entries(match).every(([k, v]) => x[k] === v)); save(); },
+    async removeMany(t, ids, col = "id"){ fresh(); const set = new Set(ids); const fora = T(t).filter(x => set.has(x[col])); db[t] = T(t).filter(x => !set.has(x[col])); save(); return fora.map(x => ({ [col]: x[col] })); },
     async rpc(fn, a){ return demoRpc(fn, a); },
     async fn(){ throw new Error("Disponível só no sistema real (não na demonstração)."); },
     auth: {

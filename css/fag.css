@@ -75,7 +75,12 @@ table.bd td.c{text-align:center}
 table.bd td.ed{cursor:pointer} table.bd td.ed:hover{background:#fbf8ee}
 table.bd tbody tr:hover td{background:#fdfbf4}
 table.bd tfoot td{background:#fcfaf3;border-top:1px solid var(--line)}
-table.bd td:first-child a.nm{font-weight:600;color:var(--ink);text-decoration:none} table.bd td:first-child a.nm:hover{color:var(--blue);text-decoration:underline}
+table.bd th.sel,table.bd td.sel{width:34px;min-width:34px;padding:0;text-align:center;cursor:pointer}
+table.bd th.sel input,table.bd td.sel input{width:16px;height:16px;cursor:pointer;accent-color:#3560b5;vertical-align:middle}
+table.bd tbody tr.on td{background:#eef3ff} table.bd tbody tr.on:hover td{background:#e6eeff}
+.bd-selbar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(29,38,64,.18);padding:10px 14px;width:min(760px,calc(100vw - 24px))}
+.bd-seln{background:#3560b5;color:#fff;border-radius:8px;min-width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;padding:0 6px}
+table.bd td a.nm{font-weight:600;color:var(--ink);text-decoration:none} table.bd td a.nm:hover{color:var(--blue);text-decoration:underline}
 .cell-in{padding:4px 6px!important;min-width:90px}
 .ck{display:inline-flex;width:20px;height:20px;border:2px solid #cfc8b0;border-radius:5px;align-items:center;justify-content:center;font-weight:800;color:#fff;font-size:13px}
 .ck.on{background:var(--green);border-color:var(--green)} .ck.click{cursor:pointer}

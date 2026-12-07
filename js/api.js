@@ -34,7 +34,7 @@ async function supabaseApi(){
     async remove(t, match){ let q = sb.from(t).delete(); for (const [k, v] of Object.entries(match)) q = q.eq(k, v); return chk(await q); },
     async removeMany(t, ids, col = "id"){ const out = []; for (let i = 0; i < ids.length; i += 100) out.push(...(chk(await sb.from(t).delete().in(col, ids.slice(i, i + 100)).select(col)) || [])); return out; },
     async fn(nome, body){ const { data, error } = await sb.functions.invoke(nome, { body });
-      if (error){ let msg = error.message; try { const j = await error.context.json(); msg = j.erro || msg; } catch {} throw new Error(msg); }
+      if (error){ let msg = error.message, j = null; try { j = await error.context.json(); msg = j.erro || msg; } catch {} throw Object.assign(new Error(msg), { dados: j }); }
       if (data?.erro) throw new Error(data.erro); return data; },
     async rpc(fn, args){ const d = chk(await sb.rpc(fn, args)); if (d && typeof d === "object" && !Array.isArray(d) && d.erro) throw new Error(d.erro); return d; },
     auth: {
@@ -82,6 +82,7 @@ function demoApi(){
   const fresh = () => { try { db = JSON.parse(localStorage.getItem(K)) || db; } catch {} };  // outra aba (ex.: portal) pode ter gravado
   const T = t => (db[t] ??= []);
   if (!T("config").length) T("config").push({ chave: "campanha", valor: { ano: 2027, valorGuia: 6, vigencia: "01/01/2027 a 31/12/2027", aberto: true } });
+  if (!T("config").some(c => c.chave === "campanha_ata")) T("config").push({ chave: "campanha_ata", valor: { ciclo: "2027-2029", gestao: "2027/2029", inicio: "2027-05-01", fim: "2029-04-30", posse: "2027-05-01", aberto: true } });
   const now = () => new Date().toISOString();
   const defaults = { escolas: { situacao: "ativa", aliases: [], responsaveis: [] }, contratos: { status: "elaboracao", proposta_status: "pendente", ata: false, scan: false, guia: false, arquivos: [] },
     mensalidades: { status: "a_receber", ata: false, esc: false, guia: false, arquivos: [] }, tarefas: { status: "a_fazer", origem: "interna", visivel_escola: false, arquivos: [], responsaveis: [] },
@@ -127,7 +128,7 @@ function demoApi(){
       async resetPin(){}, async setPin(){},
       onChange(cb){ cbs.push(cb); cb(user, "INITIAL"); },
     },
-    files: { async upload(path){ return path; }, async url(){ return "#"; }, async remove(){} },
+    files: (() => { const mem = new Map(); return { async upload(path, f){ if (f) mem.set(path, new Blob([await f.arrayBuffer()], { type: f.type })); return path; }, async url(path){ return mem.has(path) ? URL.createObjectURL(mem.get(path)) : "#"; }, async remove(path){ mem.delete(path); } }; })(),
   };
 
   // Versão em JavaScript das funções do portal (espelha o SQL)
@@ -152,6 +153,11 @@ function demoApi(){
       return structuredClone({
         escola: { nome: e.nome, cnpj: e.cnpj, grupo: e.grupo }, campanha: cfg,
         atendentes: [{ nome: "Eunice", rotulo: "Nice (Eunice)" }, { nome: "Guilherme Ambrosio", rotulo: "Guilherme" }],
+        ata: (() => { const ca = T("config").find(x => x.chave === "campanha_ata")?.valor; const x = T("ata_eleicoes").find(y => y.escola_id === e.id && y.tipo === "bienal" && y.ciclo === ca?.ciclo);
+          if (!ca?.aberto && !x) return null;
+          return { campanha: ca, cartorio: e.cartorio || null, nomeEstatuto: e.nome_estatuto || null, enderecoEstatuto: e.endereco_estatuto || null, status: x?.status || "pendente", dre: e.dre,
+            dados: x?.dados || null, checagens: x?.checagens || null, anexos: x?.anexos || [], obsFag: x?.obs_fag || null, enviadaEm: x?.enviada_em || null, decididoEm: x?.decidido_em || null,
+            arquivos: x?.status === "aprovada" ? x.arquivos || [] : [] }; })(),
         faq: T("faq").filter(f => f.publicado !== false).sort((p, q) => (p.ordem || 100) - (q.ordem || 100)).map(f => ({ categoria: f.categoria, pergunta: f.pergunta, resposta: f.resposta })),
         proposta: c ? { mensalidade: c.honorario, status: c.proposta_status, ata: c.ata, scan: c.scan, guia: c.guia, respNome: c.resp_nome, respCpf: c.resp_cpf, respRg: c.resp_rg,
           respCargo: c.resp_cargo, email: c.resp_email, telefone: c.resp_tel, obsEscola: c.obs_escola, obsFag: c.obs_fag, enviadaEm: c.enviada_em,
@@ -170,6 +176,14 @@ function demoApi(){
         resp_email: p.email, resp_tel: p.telefone, obs_escola: p.obsEscola, proposta_status: "enviada", enviada_em: now(), enviada_por: p.enviadaPor || "escola" });
       save(); return { ok: true };
     }
+    if (fn === "portal_demo_ata"){
+      const ca = T("config").find(x => x.chave === "campanha_ata").valor;
+      let x = T("ata_eleicoes").find(y => y.escola_id === e.id && y.tipo === "bienal" && y.ciclo === ca.ciclo);
+      if (x && !["pendente", "enviada", "ajuste"].includes(x.status)) throw new Error("ATA_FECHADA");
+      if (!x) x = ins("ata_eleicoes", { escola_id: e.id, tipo: "bienal", ciclo: ca.ciclo, envios: 0, anexos: [], arquivos: [] });
+      const anexos = (x.anexos || []).filter(a2 => !a.rne?.[a2.cargo]).concat(Object.entries(a.rne || {}).map(([c, n]) => ({ cargo: c, nome: `RNE ${c} - ${n}`, path: `${e.id}/atas/${ca.ciclo}/rne_${c}_${n}` })));
+      Object.assign(x, { status: "enviada", cartorio: e.cartorio || null, dados: a.dados, anexos, checagens: { cpf: {}, cep: {}, receita: false, conferido_em: now() }, enviada_em: now(), enviada_por: a.dados?.enviado_por || "escola", envios: (x.envios || 0) + 1 });
+      save(); return { ok: true }; }
     if (fn === "portal_nova_solicitacao"){ const t = ins("tarefas", { escola_id: e.id, titulo: a.p_titulo, descricao: a.p_descricao, verba: a.p_verba, origem: "escola", visivel_escola: true, criado_por: "Escola", criado_em: now(), status: "a_fazer", responsaveis: a.p_para ? [a.p_para] : [], arquivos: [] }); save(); return { ok: true, id: t.id }; }
     if (fn === "portal_comentar"){ const id = crypto.randomUUID(); T("comentarios").push({ id, tarefa_id: a.p_tarefa, autor_tipo: "escola", autor_nome: "Escola", texto: a.p_texto, criado_em: now(), arquivos: [] });
       const t = T("tarefas").find(x => x.id === a.p_tarefa); if (t && t.status === "concluida") t.status = "a_fazer"; save(); return { ok: true, id }; }

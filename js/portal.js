@@ -1,5 +1,6 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
 import { getApi } from "./api.js";
+import * as ATA from "./ata.js";
 import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
@@ -55,10 +56,10 @@ function render(){
   const d = P.d;
   const abertas = d.solicitacoes.filter(s => s.status !== "concluida").length;
   const tabs = [d.proposta && ["renovacao", d.proposta.status === "aprovada" ? `Contrato ${d.campanha.ano}` : `Renovação ${d.campanha.ano}`, d.proposta.status === "pendente" || d.proposta.status === "ajuste" ? "!" : ""],
-    ["mensalidades", "Mensalidades", d.mensalidades.length || ""], ["pendencias", "Pendências", d.pendencias.length || ""], ["solicitacoes", "Solicitações", abertas || ""], (d.faq || []).length && ["duvidas", "Dúvidas", ""]].filter(Boolean);
+    ["mensalidades", "Mensalidades", d.mensalidades.length || ""], ["pendencias", "Pendências", d.pendencias.length || ""], ["solicitacoes", "Solicitações", abertas || ""], d.ata && ["ata", d.ata.status === "aprovada" ? "ATA ✔" : "ATA Bienal", ["pendente", "ajuste"].includes(d.ata.status) && d.ata.cartorio ? "!" : ""], (d.faq || []).length && ["duvidas", "Dúvidas", ""]].filter(Boolean);
   $("#ptabs").innerHTML = tabs.map(([k, l, b]) => `<button class="ptab ${k === P.tab ? "on" : ""}" data-t="${k}">${l}${b !== "" ? `<span class="bd">${b}</span>` : ""}</button>`).join("");
   $$(".ptab").forEach(b => b.onclick = () => { P.tab = b.dataset.t; render(); });
-  ({ renovacao: tRenovacao, mensalidades: tMensalidades, pendencias: tPendencias, solicitacoes: tSolicitacoes, duvidas: tDuvidas })[P.tab]($("#pBody"));
+  ({ renovacao: tRenovacao, mensalidades: tMensalidades, pendencias: tPendencias, solicitacoes: tSolicitacoes, duvidas: tDuvidas, ata: tAta })[P.tab]($("#pBody"));
 }
 
 /* ---------- Dúvidas (FAQ) ---------- */
@@ -258,3 +259,209 @@ function tSolicitacoes(el){
     } catch (e){ toast(msgErro(e)); b.disabled = false; }
   });
 }
+
+/* ---------- ATA Bienal: a APM preenche, o CRM confere (CPF e CEP) e a FAG revisa ---------- */
+const A = { d: null, cpf: {}, cepOk: {}, rne: {}, erros: {}, abertos: new Set(), msgEnvio: "" };
+const RASC = () => "fag_ata_rasc_" + P.key;
+const pegar = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
+const por = (o, path, v) => { const ks = path.split("."); let x = o; ks.slice(0, -1).forEach(k => x = (x[k] ??= {})); x[ks.at(-1)] = v; };
+const fmtCep = v => { const d = onlyDig(v).slice(0, 8); return d.length > 5 ? d.slice(0, 5) + "-" + d.slice(5) : d; };
+function iniciarAta(){
+  const a = P.d.ata; if (A.d && A._chave === P.key) return;
+  A._chave = P.key; A.cpf = { ...(a.checagens?.cpf || {}) }; A.cepOk = {};
+  let rasc = null; try { rasc = JSON.parse(sessionStorage.getItem(RASC())); } catch {}
+  A.d = rasc || structuredClone(a.dados || {}) || {};
+  if (!a.dados && !rasc){
+    A.d = { nome_estatuto: a.nomeEstatuto || "", dre: ATA.dreDoCrm(a.dre), endereco: a.enderecoEstatuto || {}, membros: {} };
+  }
+  A.d.membros ||= {}; A.d.endereco ||= {};
+  for (const c of [...ATA.cargos(a.cartorio), "PANT"]) A.d.membros[c] ||= { doc_tipo: "rg", orgao_rg: "SSP/SP", uf: "SP", cidade: "SÃO PAULO" };
+}
+const salvarRascunho = (() => { let tm; return () => { clearTimeout(tm); tm = setTimeout(() => { try { sessionStorage.setItem(RASC(), JSON.stringify(A.d)); } catch {} }, 400); }; })();
+
+const campo = (path, label, { tipo = "text", ph = "", max = 120, cls = "", opts = null, extra = "", dica = "" } = {}) => {
+  const v = pegar(A.d, path) ?? "", er = A.erros[path];
+  const base = `class="in ${er ? "bad" : ""}" data-f="${path}" ${extra}`;
+  const input = opts ? `<select ${base}><option value="">—</option>${opts.map(([k, l]) => `<option value="${esc(k)}" ${String(v) === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`
+    : `<input ${base} type="${tipo}" maxlength="${max}" placeholder="${esc(ph)}" value="${esc(v)}" autocomplete="off">`;
+  return `<div class="field ${cls}"><label class="f">${label}</label>${input}${dica ? `<div class="small muted">${dica}</div>` : ""}<div class="ferr" data-err="${path}">${er ? esc(er) : ""}</div></div>`;
+};
+const travado = path => A.cepOk[path] ? `readonly title="Preenchido pelo CEP" style="background:#f6f3e8"` : "";
+function blocoEndereco(base, { cidadeLivre = false } = {}){
+  const b = base ? base + "." : "";
+  return `<div class="grid3">${campo(b + "cep", "CEP *", { ph: "00000-000", max: 9, extra: `inputmode="numeric" data-cep="${base || "endereco"}"`, dica: "O endereço vem preenchido pelo CEP." })}
+      <div style="grid-column:span 2">${campo(b + "logradouro", "Rua / Avenida *", { extra: travado(b + "logradouro") })}</div></div>
+    <div class="grid3">${campo(b + "numero", "Número *", { max: 12 })}${campo(b + "complemento", "Complemento", { ph: "apto, bloco, casa…", max: 40 })}${campo(b + "bairro", "Bairro *", { extra: travado(b + "bairro") })}</div>
+    <div class="grid3"><div style="grid-column:span 2">${campo(b + "cidade", "Cidade *", { extra: travado(b + "cidade") })}</div>${campo(b + "uf", "UF *", { max: 2, extra: travado(b + "uf") })}</div>`;
+}
+function selCpf(c){
+  const r = A.cpf[c]; if (!r) return "";
+  const cls = r.situacao === "regular" && r.nascConfere !== false ? "ok" : r.situacao === "irregular" || r.situacao === "invalido" || r.nascConfere === false ? "bad" : "warn";
+  const txt = r.situacao === "regular" ? (r.nascConfere === false ? "Regular, mas a data de nascimento não confere com a Receita" : "✔ CPF regular na Receita Federal")
+    : r.situacao === "nao_verificado" ? "✔ CPF válido (situação na Receita será conferida pela FAG)" : r.situacao === "indisponivel" ? "⚠ " + r.descricao : "✖ " + (r.descricao || "CPF irregular");
+  return `<span class="pill-cpf ${cls}">${esc(txt)}</span>`;
+}
+function statusPessoa(c){
+  const ctx = { cart: P.d.ata.cartorio, posse: P.d.ata.campanha?.posse, anexos: P.d.ata.anexos || [], novosRne: A.rne };
+  const e = ATA.conferirPessoa(c, A.d.membros[c], ctx), n = Object.keys(e).length, r = A.cpf[c];
+  if (r && (["irregular", "invalido"].includes(r.situacao) || r.nascConfere === false)) return `<span class="st bad">CPF com problema</span>`;
+  return n ? `<span class="st warn">falta${n > 1 ? "m" : ""} ${n} ${n > 1 ? "campos" : "campo"}</span>` : `<span class="st ok">✔ completo</span>`;
+}
+function pessoaHTML(c){
+  const p = A.d.membros[c], b = `membros.${c}`, cart = P.d.ata.cartorio;
+  const estados = ATA.ESTADOS.filter(([k]) => !(k === "uniao_estavel" && ATA.semUniaoEstavel(cart)));
+  const anexoAtual = (P.d.ata.anexos || []).find(a => a.cargo === c);
+  return `<details class="membro" data-p="${c}" ${A.abertos.has(c) ? "open" : ""}><summary><b>${ATA.ROTULO[c]}</b> <span class="small muted" data-nome="${c}">${esc(p.nome || "")}</span> <span data-st="${c}">${statusPessoa(c)}</span></summary>
+    ${c === "PANT" ? `<p class="small muted" style="margin:4px 0 10px">Quem preside a APM hoje: conduz a assembleia e assina o edital, a ata e o requerimento ao cartório. <a href="#" data-copiar="PRES">Foi reeleito(a)? Copiar os dados do novo presidente</a></p>` : ""}
+    <div class="grid3"><div style="grid-column:span 2">${campo(b + ".nome", "Nome completo (igual ao documento) *", { max: 110 })}</div>${campo(b + ".sexo", "Sexo *", { opts: [["F", "Feminino"], ["M", "Masculino"]] })}</div>
+    <div class="grid3"><div class="field"><label class="f">CPF *</label><input class="in ${A.erros[b + ".cpf"] ? "bad" : ""}" data-f="${b}.cpf" data-cpf="${c}" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" value="${esc(p.cpf || "")}">
+        <div data-cpfst="${c}">${selCpf(c)}</div><div class="ferr" data-err="${b}.cpf">${esc(A.erros[b + ".cpf"] || "")}</div></div>
+      ${campo(b + ".nascimento", "Data de nascimento *", { tipo: "date" })}
+      ${campo(b + ".doc_tipo", "Documento de identidade *", { opts: [["rg", "RG (modelo antigo)"], ["cin", "Nova identidade (CIN) – número é o CPF"]], extra: `data-rerender="${c}"` })}</div>
+    ${p.doc_tipo === "rg" ? `<div class="grid3">${campo(b + ".rg", "Número do RG *", { ph: "00.000.000-0", max: 20, extra: `data-rg="1"` })}${campo(b + ".orgao_rg", "Órgão emissor *", { ph: "SSP/SP", max: 12 })}<div></div></div>`
+      : `<p class="small muted" style="margin:-4px 0 10px">Na ata vai sair: <b>RG-CPF: ${esc(fmtCpf(onlyDig(p.cpf || "")) || "000.000.000-00")} IIRGD/SP</b></p>`}
+    <div class="grid3"><div class="field"><label class="f">Nacionalidade *</label><select class="in" data-f="${b}.estrangeiro" data-bool="1" data-rerender="${c}"><option value="0" ${p.estrangeiro ? "" : "selected"}>Brasileira</option><option value="1" ${p.estrangeiro ? "selected" : ""}>Estrangeira</option></select></div>
+      ${p.estrangeiro ? campo(b + ".nacionalidade", "Qual nacionalidade? *", { ph: "Ex.: boliviana", max: 40 }) : "<div></div>"}
+      ${p.estrangeiro ? `<div class="field"><label class="f">Cópia autenticada do RNE *</label><input type="file" class="in" data-rne="${c}" accept=".pdf,image/*">
+          <div class="small muted">${A.rne[c] ? "📎 " + esc(A.rne[c].name) : anexoAtual ? "📎 já enviado: " + esc(anexoAtual.nome) : "Art. 117 da Lei 13.445/2017"}</div><div class="ferr" data-err="${b}.rne">${esc(A.erros[b + ".rne"] || "")}</div></div>` : "<div></div>"}</div>
+    <div class="grid3">${campo(b + ".estado_civil", "Estado civil *", { opts: estados, dica: ATA.semUniaoEstavel(cart) ? `O ${cart} Cartório não aceita união estável.` : "" })}${campo(b + ".profissao", "Profissão *", { max: 60 })}
+      ${c === "PANT" ? "<div></div>" : campo(b + ".vinculo", "Vínculo com a escola *", { opts: ATA.VINCULOS })}</div>
+    <div class="grid2">${campo(b + ".mae", "Nome da mãe", { max: 110 })}${campo(b + ".pai", "Nome do pai", { max: 110 })}</div>
+    ${campo(b + ".email", "E-mail pessoal *", { tipo: "email", max: 120 })}
+    ${blocoEndereco(b)}
+  </details>`;
+}
+function tAta(el){
+  iniciarAta();
+  const a = P.d.ata, cart = a.cartorio, st = a.status, cmp = a.campanha || {};
+  const fechado = st === "aprovada" || st === "recusada" || (cmp.aberto === false && st !== "ajuste");
+  let topo = "";
+  if (st === "aprovada"){
+    const docs = (a.arquivos || []);
+    topo = `<div class="card"><div class="notice ok"><b>✅ ATA aprovada pela FAG em ${fmtDate(a.decididoEm)}.</b> Os documentos já estão prontos, com os dados preenchidos.</div>
+      <h2>Documentos para baixar</h2>${docs.length ? `<div class="arqs">${docs.map(x => `<a href="#" data-dl="${esc(x.path)}">⬇ ${esc(x.nome)}</a>`).join("")}</div>` : `<p class="muted">A FAG está gerando os documentos. Volte em instantes.</p>`}
+      <h3 style="margin-top:16px">Antes de levar ao cartório</h3><ul class="small" style="line-height:1.7;padding-left:20px">${ATA.orientacoes(cart, a.dados || {}, cmp).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+    el.innerHTML = topo; return;
+  }
+  if (st === "recusada"){ el.innerHTML = `<div class="card"><div class="notice bad"><b>ATA não aprovada.</b> ${esc(a.obsFag || "")} Fale com a FAG.</div></div>`; return; }
+  if (!cart){ el.innerHTML = `<div class="card"><div class="notice warn"><b>Quase lá:</b> a FAG ainda está cadastrando o cartório da sua APM. Assim que estiver pronto, o formulário da ATA aparece aqui.</div></div>`; return; }
+  const msg = st === "enviada" ? `<div class="notice warn"><b>ATA enviada em ${fmtDate(a.enviadaEm)}</b> e aguardando a revisão da FAG. Se precisar corrigir algo, altere e envie de novo.</div>`
+    : st === "ajuste" ? `<div class="notice warn"><b>A FAG pediu um ajuste:</b><br>${esc(a.obsFag || "")}</div>`
+    : cmp.aberto === false ? `<div class="notice bad">O prazo para envio está encerrado. Fale com a FAG.</div>` : "";
+  el.innerHTML = `<div class="card">${msg}<h2>ATA Bienal – gestão ${esc(cmp.gestao || "")}</h2>
+      <p class="small muted" style="margin-top:-4px">Preencha os dados da assembleia e dos membros eleitos. O CPF é conferido na Receita Federal e o endereço pelo CEP. Depois de enviado, a FAG revisa e devolve aqui os documentos prontos: Edital de Convocação, Lista de Presença, Ata, Termo de Posse e os requerimentos ao cartório.</p>
+      <div class="notice info small">Posse e início do mandato: <b>${esc(ATA.dataNum(cmp.posse))}</b> · Mandato até <b>${esc(ATA.dataNum(cmp.fim))}</b> · Cartório: <b>${esc(cart)} Oficial de Registro</b></div></div>
+    <div class="card" id="ataForm"><h3>1. Dados da APM</h3>
+      ${campo("nome_estatuto", "Nome da escola EXATAMENTE como está no Estatuto (1ª linha do art. 1º) *", { max: 200, ph: "Ex.: CENTRO DE EDUCAÇÃO INFANTIL ANNA FLORENCIO ROMÃO", dica: "Sem abreviar. Não use o nome curto do dia a dia: o cartório recusa." })}
+      ${campo("dre", "DRE *", { opts: ATA.DRES.map(x => [x, x]) })}
+      <label class="f" style="margin-top:6px">Endereço da sede da APM</label>${blocoEndereco("endereco")}
+      <h3 style="margin-top:18px">2. Assembleia</h3>
+      <div class="grid2">${campo("data_edital", "Data do Edital de Convocação *", { tipo: "date" })}${campo("data_assembleia", "Data da assembleia *", { tipo: "date" })}</div>
+      <div class="grid2">${campo("hora1", "1ª chamada *", { tipo: "time" })}${campo("hora2", "2ª chamada *", { tipo: "time" })}</div>
+      ${campo("SANT_NOME", "Secretário(a) atual – quem registra a ata (gestão que está saindo) *", { max: 110 })}
+      <h3 style="margin-top:18px">3. Presidente atual (gestão que está saindo)</h3>${pessoaHTML("PANT")}
+      ${ATA.GRUPOS(cart).map(([tit, cs], i) => `<h3 style="margin-top:18px">${4 + i}. ${tit}${cart === "8º" && i === 1 ? " <span class='small muted'>(no 8º Cartório são 5 conselheiros, sem presidente do Conselho)</span>" : ""}</h3>${cs.map(pessoaHTML).join("")}`).join("")}
+    </div>
+    <div class="card">${fechado ? "" : `<label class="f">Quem está preenchendo</label><input class="in" id="ataQuem" maxlength="110" placeholder="Seu nome" value="${esc(A.d.enviado_por || "")}" style="margin-bottom:10px">
+      <button class="btn big ok" id="btAta">${st === "pendente" ? "Enviar ATA para a FAG" : "Reenviar ATA"}</button>`}
+      <div class="err" id="ataErr">${esc(A.msgEnvio)}</div><p class="small muted" style="margin:8px 0 0">O que você digitou fica guardado neste navegador até enviar.</p></div>`;
+  if (fechado) $$("#ataForm input, #ataForm select", el).forEach(i => i.disabled = true);
+  ligarAta(el);
+}
+function atualizarStatus(c){ const s = document.querySelector(`[data-st="${c}"]`); if (s) s.innerHTML = statusPessoa(c); const n = document.querySelector(`[data-nome="${c}"]`); if (n) n.textContent = A.d.membros[c]?.nome || ""; }
+function redesenharPessoa(c){ const old = document.querySelector(`details[data-p="${c}"]`); if (!old) return; old.outerHTML = pessoaHTML(c); }
+async function buscarCepAta(base){
+  const b = base === "endereco" ? "endereco." : base + ".", cep = onlyDig(pegar(A.d, b + "cep"));
+  if (cep.length !== 8) return;
+  const err = document.querySelector(`[data-err="${b}cep"]`); if (err) err.textContent = "Buscando o CEP…";
+  try {
+    const r = P.api.demo ? demoCep(cep) : await P.api.fn("portal-ata", { acao: "cep", chave: P.key, cep });
+    if (r.erro) throw new Error(r.erro === "CEP_NAO_ENCONTRADO" ? "CEP não encontrado. Confira o número." : "Não foi possível consultar o CEP agora.");
+    for (const [k, v] of [["logradouro", r.logradouro], ["bairro", r.bairro], ["cidade", r.cidade], ["uf", r.uf]]){
+      if (v){ por(A.d, b + k, v); A.cepOk[b + k] = true; } else delete A.cepOk[b + k];
+    }
+    if (err) err.textContent = r.logradouro ? "" : "CEP geral da cidade: digite a rua e o bairro.";
+    salvarRascunho();
+    if (base === "endereco"){ ["logradouro", "bairro", "cidade", "uf"].forEach(k => { const i = document.querySelector(`[data-f="endereco.${k}"]`); if (i){ i.value = pegar(A.d, "endereco." + k) || ""; if (A.cepOk["endereco." + k]){ i.readOnly = true; i.style.background = "#f6f3e8"; } else { i.readOnly = false; i.style.background = ""; } } }); }
+    else { const c = base.split(".")[1]; A.abertos.add(c); redesenharPessoa(c); }
+  } catch (e){ if (err) err.textContent = e.message; }
+}
+async function checarCpf(c){
+  const p = A.d.membros[c], cpf = onlyDig(p.cpf || ""), box = document.querySelector(`[data-cpfst="${c}"]`);
+  if (cpf.length !== 11){ delete A.cpf[c]; if (box) box.innerHTML = ""; return atualizarStatus(c); }
+  if (!ATA.cpfValido(cpf)){ A.cpf[c] = { situacao: "invalido", descricao: "CPF inválido (os dígitos não conferem)" }; }
+  else {
+    if (box) box.innerHTML = `<span class="small muted">Consultando a Receita Federal…</span>`;
+    try { A.cpf[c] = P.api.demo ? demoCpf(cpf) : await P.api.fn("portal-ata", { acao: "cpf", chave: P.key, cpf, nascimento: p.nascimento || "", nome: p.nome || "" }); }
+    catch { A.cpf[c] = { situacao: "indisponivel", descricao: "Não foi possível consultar a Receita agora. Tente de novo em instantes." }; }
+  }
+  if (box) box.innerHTML = selCpf(c); atualizarStatus(c);
+}
+function ligarAta(el){
+  const form = $("#ataForm", el); if (!form) return;
+  form.addEventListener("toggle", e => { const d = e.target.closest?.("details[data-p]"); if (d) d.open ? A.abertos.add(d.dataset.p) : A.abertos.delete(d.dataset.p); }, true);
+  form.addEventListener("input", e => {
+    const i = e.target.closest("[data-f]"); if (!i) return;
+    let v = i.value;
+    if (i.dataset.cpf){ v = fmtCpf(v); i.value = v; }
+    if (i.dataset.cep){ v = fmtCep(v); i.value = v; }
+    if (i.dataset.rg){ v = fmtRgDigitando(v); i.value = v; }
+    if (i.dataset.bool) v = v === "1";
+    por(A.d, i.dataset.f, v); salvarRascunho();
+    const pe = i.dataset.f.match(/^membros\.(\w+)\./); if (pe) atualizarStatus(pe[1]);
+    if (i.dataset.f === "hora1" && /^\d{2}:\d{2}$/.test(v) && !A.d.hora2){ const [h, m] = v.split(":").map(Number), t2 = h * 60 + m + 30; A.d.hora2 = `${String(Math.floor(t2 / 60) % 24).padStart(2, "0")}:${String(t2 % 60).padStart(2, "0")}`; const h2 = form.querySelector('[data-f="hora2"]'); if (h2) h2.value = A.d.hora2; }
+    if (i.dataset.cep && onlyDig(v).length === 8) buscarCepAta(i.dataset.cep);
+    if (i.dataset.cep && onlyDig(v).length < 8){ const b = i.dataset.cep === "endereco" ? "endereco." : i.dataset.cep + "."; ["logradouro", "bairro", "cidade", "uf"].forEach(k => delete A.cepOk[b + k]); }
+    const ferr = form.querySelector(`[data-err="${i.dataset.f}"]`); if (ferr && A.erros[i.dataset.f]){ delete A.erros[i.dataset.f]; ferr.textContent = ""; i.classList.remove("bad"); }
+  });
+  form.addEventListener("change", e => {
+    const i = e.target;
+    if (i.dataset.rne){ const f = i.files[0]; if (f){ if (f.size > 15 * 1048576) return toast("Arquivo muito grande (máx. 15 MB)."); A.rne[i.dataset.rne] = f; A.abertos.add(i.dataset.rne); redesenharPessoa(i.dataset.rne); } return; }
+    if (i.dataset.rerender){ A.abertos.add(i.dataset.rerender); redesenharPessoa(i.dataset.rerender); }
+    if (i.dataset.rg) i.value = A.d.membros[i.dataset.f.split(".")[1]].rg = fmtRg(i.value);
+  });
+  form.addEventListener("focusout", e => { const i = e.target; if (i.dataset?.cpf) checarCpf(i.dataset.cpf);
+    if (/\.nascimento$/.test(i.dataset?.f || "")){ const c = i.dataset.f.split(".")[1]; if (A.cpf[c]?.situacao === "regular" || A.cpf[c]?.nascConfere === false) checarCpf(c); } });
+  form.addEventListener("click", e => { const a = e.target.closest("[data-copiar]"); if (!a) return; e.preventDefault();
+    A.d.membros.PANT = structuredClone(A.d.membros[a.dataset.copiar]); delete A.d.membros.PANT.vinculo; A.cpf.PANT = A.cpf[a.dataset.copiar];
+    A.abertos.add("PANT"); redesenharPessoa("PANT"); salvarRascunho(); toast("Dados copiados do novo presidente"); });
+  $("#btAta", el)?.addEventListener("click", enviarAta);
+}
+async function enviarAta(){
+  const a = P.d.ata, ctx = { cart: a.cartorio, posse: a.campanha?.posse, anexos: a.anexos || [], novosRne: A.rne };
+  A.d.enviado_por = $("#ataQuem")?.value.trim() || (P.staff ? "FAG – " + P.staff.nome : "");
+  A.erros = ATA.conferirAta(A.d, ctx);
+  for (const c of [...ATA.cargos(a.cartorio), "PANT"]){ const r = A.cpf[c];
+    if (r && ["irregular", "invalido"].includes(r.situacao)) A.erros[`membros.${c}.cpf`] = r.situacao === "invalido" ? r.descricao : `CPF com situação "${r.descricao || "irregular"}" na Receita Federal. A pessoa precisa regularizar antes do envio.`;
+    if (r?.nascConfere === false) A.erros[`membros.${c}.nascimento`] = "A data de nascimento não confere com a Receita Federal."; }
+  const ajustar = e => { const out = {}; for (const [k, m] of Object.entries(e)) out[/^(PRES|VICE|SECRET|TESOUR|VOGAL\d|PCF|CONS\d|PANT)\./.test(k) ? "membros." + k : k] = m; return out; };
+  A.erros = ajustar(A.erros);
+  const n = Object.keys(A.erros).length;
+  if (n){ A.msgEnvio = `Há ${n} ${n > 1 ? "itens" : "item"} para corrigir (marcados em vermelho). O envio fica bloqueado até tudo estar certo.`; return mostrarErrosAta(); }
+  const bt = $("#btAta"); bt.disabled = true; bt.textContent = "Conferindo CPF e endereços…"; A.msgEnvio = "";
+  try {
+    if (P.api.demo) await P.api.rpc("portal_demo_ata", { p_chave: P.key, dados: A.d, rne: Object.fromEntries(Object.entries(A.rne).map(([c, f]) => [c, f.name])) });
+    else {
+      const fd = new FormData(); fd.append("acao", "enviar"); fd.append("chave", P.key); fd.append("dados", JSON.stringify(A.d));
+      for (const [c, f] of Object.entries(A.rne)) fd.append("rne_" + c, f, f.name);
+      await P.api.fn("portal-ata", fd);
+    }
+    try { sessionStorage.removeItem(RASC()); } catch {}
+    A.rne = {}; A.d = null; toast("ATA enviada para a FAG!"); await carregar(); window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (e){
+    const srv = e.dados?.erros;
+    if (srv){ A.erros = ajustar(srv); if (e.dados.checagens?.cpf) Object.assign(A.cpf, e.dados.checagens.cpf); A.msgEnvio = "A conferência encontrou problemas (marcados em vermelho). Corrija e envie de novo."; return mostrarErrosAta(); }
+    A.msgEnvio = ({ ATA_FECHADA: "Esta ATA já foi analisada pela FAG.", CAMPANHA_ENCERRADA: "O prazo para envio está encerrado. Fale com a FAG.", LIMITE_ENVIOS: "Limite de envios atingido. Fale com a FAG." })[e.message] || msgErro(e);
+    bt.disabled = false; bt.textContent = "Enviar ATA para a FAG"; $("#ataErr").textContent = A.msgEnvio;
+  }
+}
+function mostrarErrosAta(){
+  for (const k of Object.keys(A.erros)){ const m = k.match(/^membros\.(\w+)\./); if (m) A.abertos.add(m[1]); }
+  render();
+  const prim = document.querySelector("#ataForm .in.bad, #ataForm .ferr:not(:empty)"); prim?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+/* demonstração: CEPs e CPFs de mentira */
+const CEPS_DEMO = { "01310100": ["Avenida Paulista", "Bela Vista", "São Paulo", "SP"], "03519010": ["Rua Visconde do Uruguai", "Vila Euthalia", "São Paulo", "SP"],
+  "08430560": ["Rua Maria Amélia de Assunção", "Jardim Etelvina", "São Paulo", "SP"], "08655490": ["Rua Alexandre Rossi", "Vila Helena", "Suzano", "SP"], "07000000": ["", "", "Guarulhos", "SP"] };
+function demoCep(cep){ const r = CEPS_DEMO[cep]; return r ? { cep, logradouro: r[0], bairro: r[1], cidade: r[2], uf: r[3] } : { erro: "CEP_NAO_ENCONTRADO" }; }
+function demoCpf(cpf){ return cpf === "11144477735" ? { situacao: "irregular", descricao: "Suspensa" } : { situacao: "nao_verificado", descricao: "Demonstração" }; }

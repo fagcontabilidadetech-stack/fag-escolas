@@ -85,6 +85,16 @@ export async function preencherDocx(modeloBuf, dados){
   return z.generate({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
 }
 
+// modelos em geral (ATA etc.): preenche os {{campos}} e mantém o layout do Word como está
+export async function preencherModelo(modeloBuf, dados){
+  const { PizZip, Docxtemplater } = await libs();
+  const zip = new PizZip(modeloBuf);
+  zip.file("word/document.xml", juntarRuns(zip.file("word/document.xml").asText()));
+  const doc = new Docxtemplater(zip, { delimiters: { start: "{{", end: "}}" }, paragraphLoop: true, linebreaks: true, nullGetter: () => "" });
+  doc.render(dados);
+  return doc.getZip().generate({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
+
 /* ---------- tira excesso de linhas em branco (no máximo 2 seguidas; nenhuma no fim) ---------- */
 function compactarVazios(xml){
   const vazio = p => !/<w:t[ >][^<]*\S/.test(p) && !/<w:drawing|<w:pict|w:type="page"|<w:sectPr/.test(p);

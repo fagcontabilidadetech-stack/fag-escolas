@@ -364,6 +364,7 @@ async function pgEscolas(c){
         { key: "sig_senha", label: "SIG – senha", type: "custom", width: 150, travavel: true, render: e => acc[e.id] ? `<span class="mono" data-pw="${e.id}">••••••</span> <button class="btn ghost sm" data-ver="${e.id}" title="Mostrar senha">👁</button>` : `<span class="muted small">–</span>` },
       ] : []),
       { key: "procuracao_validade", label: "Procuração", type: "date", width: 100, editable: E },
+      { key: "cartorio", label: "Cartório (RCPJ)", type: "status", dict: ST.cartorio, width: 120, editable: E, clearable: true, battery: false },
       { key: "chave", label: "Chave do portal", type: "custom", width: 150, fget: e => e.chave || "", render: e => e.chave ? `<span class="mono">${fmtKey(e.chave)}</span> <button class="btn ghost sm" data-cp="${e.id}" title="Copiar mensagem com link">⧉</button>` : `<span class="muted small">sem chave</span>` },
     ],
     onOpen: e => fichaEscola(e.id),
@@ -452,6 +453,7 @@ function editarEscola(e, done){
     <div class="grid3"><div class="field"><label class="f">Grupo${tv("grupo") ? LBL_TRAVA : ""}</label><select class="in" data-k="grupo" ${tv("grupo") ? "disabled" : ""}><option ${e.grupo === "A" ? "selected" : ""}>A</option><option ${e.grupo === "B" ? "selected" : ""}>B</option></select></div>
       ${n ? f("honorario", "Mensalidade inicial", "number") : ""}
       <div class="field"><label class="f">Situação${tv("situacao") ? LBL_TRAVA : ""}</label><select class="in" data-k="situacao" ${tv("situacao") ? "disabled" : ""}><option value="ativa">Ativa</option><option value="ex-cliente" ${e.situacao === "ex-cliente" ? "selected" : ""}>Ex-cliente</option></select></div></div>
+    <div class="field"><label class="f">Cartório de registro da APM (Oficial de Registro Civil de Pessoa Jurídica da Capital)${tv("cartorio") ? LBL_TRAVA : ""}</label><select class="in" data-k="cartorio" ${tv("cartorio") ? "disabled" : ""}><option value="">— não informado —</option>${Object.entries(ST.cartorio).map(([k, d]) => `<option value="${k}" ${e.cartorio === k ? "selected" : ""}>${d.label}${k === "8º" ? " (modelos próprios)" : ""}</option>`).join("")}</select></div>
     <div class="field"><label class="f">Outros nomes (como aparece no monday, separados por ;)</label><input class="in" data-k="aliases" value="${esc((e.aliases || []).join("; "))}"></div>
     <div class="field"><label class="f">Observações</label><textarea class="in" data-k="obs" rows="2">${esc(e.obs || "")}</textarea></div>
     <div style="display:flex;gap:8px"><button class="btn" id="ok">Salvar</button><button class="btn sec" id="cx">Cancelar</button></div><div class="err" id="er"></div>`, { wide: true });
@@ -521,7 +523,7 @@ async function fResumo(fb, e, again){
 async function fDados(fb, e, again){
   fb.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between"><h3>Cadastro</h3>${edita("escolas") ? `<button class="btn sm" id="ed">Editar</button>` : ""}</div>
     <table class="summary" style="width:100%">${[["Nome", e.nome], ["CNPJ", e.cnpj], ["CCM", e.ccm], ["ID interno", e.codigo], ["DRE", e.dre], ["E-mail", e.email], ["Telefone", e.telefone],
-      ["Procuração até", fmtDate(e.procuracao_validade)], ["Grupo", e.grupo], [`Mensalidade vigente ${thisYear()}`, brl(vigente(e))], ["Outros nomes", (e.aliases || []).join("; ")]]
+      ["Procuração até", fmtDate(e.procuracao_validade)], ["Cartório (RCPJ)", ST.cartorio[e.cartorio]?.label], ["Grupo", e.grupo], [`Mensalidade vigente ${thisYear()}`, brl(vigente(e))], ["Outros nomes", (e.aliases || []).join("; ")]]
       .map(([l, v]) => `<tr><td class="muted" style="width:180px;padding:5px 0">${l}</td><td>${esc(v || "–")}</td></tr>`).join("")}</table></div>
     ${tem("acessos") ? `<div class="card"><h3>Acessos (SIG / Senha Web)</h3><p class="small muted">${edita("acessos") ? "Você pode ver e alterar." : "Você pode ver."} Cada consulta fica registrada.</p>
       <div id="acc"><button class="btn sm sec" id="verAcc">Mostrar acessos</button></div></div>` : ""}`;

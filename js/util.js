@@ -76,6 +76,8 @@ export const ST = {
   ataPag: L([["Recursos próprios","Recursos próprios","#fdab3d"],["Escola","Escola","#00c875"],["FAG","FAG","#df2f4a"]]),
   quem: L([["FAG","FAG","#3560b5"],["ESCOLA","ESCOLA","#63b231"],["FAG/ESCOLA","FAG/ESCOLA","#f46e16"]]),
   grupo: L([["A","A","#ef3a20"],["B","B","#3560b5"]]),
+  /* Oficial de Registro de Títulos e Documentos e Civil de Pessoa Jurídica da Capital – define os modelos de ATA (o 8º tem modelos próprios) */
+  cartorio: L([["1º","1º Oficial","#3560b5"],["2º","2º Oficial","#037f4c"],["3º","3º Oficial","#9d50dd"],["4º","4º Oficial","#66c8f0"],["5º","5º Oficial","#7f5347"],["6º","6º Oficial","#22305e"],["7º","7º Oficial","#ff5ac4"],["8º","8º Oficial","#f46e16"],["9º","9º Oficial","#63b231"],["10º","10º Oficial","#a9a9a9"]]),
 };
 export const VERBAS = ["PTRF","PDDE Básico","PDDE Qualidade","PDDE Estrutura","PDDE Equidade","PDDE + Edu","PDDE Conectada","Outros"];
 export const FORMAS = ["Cartão","Transf.","Boleto","Cheque"];

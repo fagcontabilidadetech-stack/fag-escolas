@@ -1172,14 +1172,14 @@ async function pgAtasForm(c, abas){
   const xs = await S.api.select("ata_eleicoes", { eq: { tipo: "bienal", ciclo: camp.ciclo } }).catch(() => []);
   const por = Object.fromEntries(xs.map(x => [x.escola_id, x]));
   const rows = S.escolas.filter(e => e.situacao === "ativa").map(e => { const x = por[e.id];
-    return { id: e.id, _x: x, _nome: e.nome, cartorio: e.cartorio || null, status: x?.status || "pendente", enviada_em: x?.enviada_em?.slice(0, 10) || null, decidido_em: x?.decidido_em?.slice(0, 10) || null }; });
+    return { id: e.id, _x: x, _nome: e.nome, cartorio: e.cartorio || null, status: x?.status || "pendente", rascunho_em: x?.rascunho_em?.slice(0, 10) || null, enviada_em: x?.enviada_em?.slice(0, 10) || null, decidido_em: x?.decidido_em?.slice(0, 10) || null }; });
   const n = s => rows.filter(r => r.status === s).length, semCart = rows.filter(r => !r.cartorio).length;
   const mods = await modelosAta(), faltaMod = ATA.DOCS.flatMap(([k]) => ["Normal", "8Cartorio"].map(cj => `${cj}_${k}`)).filter(k => !mods[k]).length;
   c.innerHTML = header("ATA Bienal", abas) + `
     <div class="kpis"><div class="kpi"><div class="l">Gestão</div><div class="v">${esc(camp.gestao)}</div><div class="s">posse em ${fmtDate(camp.posse)} · ${camp.aberto ? "portal recebendo" : "portal fechado"}</div></div>
       <div class="kpi"><div class="l">Aguardando revisão</div><div class="v" style="color:var(--warn)">${n("enviada")}</div><div class="s">ajuste pedido: ${n("ajuste")}</div></div>
       <div class="kpi"><div class="l">Aprovadas</div><div class="v" style="color:var(--ok)">${n("aprovada")}</div><div class="s">de ${rows.length} escolas ativas</div></div>
-      <div class="kpi"><div class="l">Não responderam</div><div class="v">${n("pendente")}</div><div class="s">${semCart ? `<b style="color:var(--bad)">${semCart} sem cartório cadastrado</b>` : "todas com cartório"}</div></div></div>
+      <div class="kpi"><div class="l">Não enviaram</div><div class="v">${n("pendente")}</div><div class="s">${rows.filter(r => r.status === "pendente" && r.rascunho_em).length} com rascunho em andamento</div><div class="s">${semCart ? `<b style="color:var(--bad)">${semCart} sem cartório cadastrado</b>` : "todas com cartório"}</div></div></div>
     ${semCart ? `<div class="notice warn small">As escolas sem <b>Cartório (RCPJ)</b> não conseguem preencher a ATA no portal. Preencha a coluna Cartório aqui ou em Escolas.</div>` : ""}
     ${faltaMod ? `<div class="notice warn small">Faltam <b>${faltaMod} de 12 modelos</b> da ATA. Envie em <a href="#/config">Configurações → Modelos da ATA Bienal</a> para poder gerar os documentos.</div>` : ""}
     <div id="bd"></div>`;
@@ -1190,6 +1190,7 @@ async function pgAtasForm(c, abas){
       { key: "_nome", label: "Escola", type: "name", width: 270 },
       { key: "cartorio", label: "Cartório (RCPJ)", type: "status", dict: ST.cartorio, width: 120, editable: edita("escolas"), clearable: true, battery: false },
       { key: "status", label: "Formulário", type: "status", dict: ST.ataForm, width: 140 },
+      { key: "rascunho_em", label: "Rascunho salvo", type: "date", width: 110 },
       { key: "enviada_em", label: "Enviada em", type: "date", width: 100 },
       { key: "decidido_em", label: "Decisão", type: "date", width: 100 },
       { key: "acoes", label: "", type: "custom", width: 190, render: r => `${r._x && r.status !== "pendente" ? `<button class="btn sm" data-ana="${r.id}">${r.status === "enviada" && E ? "Revisar" : "Ver"}</button>` : ""} <button class="btn sm sec" data-waata="${r.id}" title="Mensagem pronta para WhatsApp">💬</button>` },
@@ -1212,7 +1213,7 @@ function msgAta(e, x, camp){
   return mensagemWhats(st === "aprovada" ? "ATA aprovada – documentos prontos" : st === "ajuste" ? "ATA – ajuste pedido" : "ATA Bienal disponível", t, e.id);
 }
 const SIT_CPF = r => !r ? `<span class="muted small">–</span>` : r.situacao === "regular" ? (r.nascConfere === false ? `<span class="tag" style="background:#fdebe7">regular, nasc. não confere</span>` : `<span class="tag" style="background:#e9f6e2">regular</span>`)
-  : r.situacao === "nao_verificado" ? `<span class="tag" style="background:#fff4dc">não consultado</span>` : `<span class="tag" style="background:#fdebe7">${esc(r.descricao || r.situacao)}</span>`;
+  : r.situacao === "nao_verificado" ? `<span class="tag" style="background:#fff4dc">não consultado</span>` : r.situacao === "indisponivel" ? `<span class="tag" style="background:#fff4dc">Receita fora do ar no envio</span>` : `<span class="tag" style="background:#fdebe7">${esc(r.descricao || r.situacao)}</span>`;
 async function analisarAta(x, done){
   const e = S.esc[x.escola_id], camp = await campanhaAta(), d = x.dados || {}, m = edita("atas");
   const cart = x.cartorio || e.cartorio, CS = [...ATA.cargos(cart), "PANT"];

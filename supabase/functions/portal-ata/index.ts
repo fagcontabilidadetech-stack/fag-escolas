@@ -68,35 +68,64 @@ async function conferirEndereco(e: any) {
   return { ok: true };
 }
 
-/* ---------- CPF na Receita (Serpro – Consulta CPF) ---------- */
+/* ---------- CPF na Receita (Serpro – Consulta CPF v3: CPF + data de nascimento) ---------- */
+// Situações: 0 Regular · 2 Suspensa · 3 Titular Falecido · 4 Pendente de Regularização · 5 Cancelada por Multiplicidade · 8 Nula · 9 Cancelada de Ofício
 let tokenSerpro: { v: string; ate: number } | null = null;
 const serproLigado = () => !!(Deno.env.get("SERPRO_KEY") && Deno.env.get("SERPRO_SECRET"));
-async function consultarReceita(cpf: string) {
+const MOTIVO: Record<string, string> = {
+  "2": "Suspensa: a pessoa precisa regularizar o CPF na Receita Federal antes de ser eleita.",
+  "3": "Titular falecido: confira o CPF digitado ou troque o membro.",
+  "4": "Pendente de regularização: a pessoa precisa regularizar o CPF na Receita Federal.",
+  "5": "Cancelada por multiplicidade: a pessoa tem outro CPF válido. Peça o CPF correto.",
+  "8": "Nula: este CPF não é válido. Confira o número ou troque o membro.",
+  "9": "Cancelada de ofício: a pessoa precisa regularizar o CPF na Receita Federal.",
+};
+async function sha(s: string) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
+async function tokenServ() {
+  if (tokenSerpro && tokenSerpro.ate > Date.now()) return tokenSerpro.v;
+  const t = await fetch("https://gateway.apiserpro.serpro.gov.br/token", { method: "POST", signal: AbortSignal.timeout(8000),
+    headers: { Authorization: "Basic " + btoa(`${Deno.env.get("SERPRO_KEY")}:${Deno.env.get("SERPRO_SECRET")}`), "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials" });
+  if (!t.ok) throw new Error("token " + t.status);
+  const j = await t.json(); tokenSerpro = { v: j.access_token, ate: Date.now() + Math.max(60, (j.expires_in || 3600) - 120) * 1000 };
+  return tokenSerpro.v;
+}
+// consulta com cache: o mesmo CPF + nascimento não é consultado (nem cobrado) de novo por 30 dias.
+// O cache guarda só um código (hash) do CPF e o resultado; nenhum dado pessoal em texto.
+async function consultarReceita(adm: any, cpf: string, nascIso: string, escolaId: string) {
   if (!serproLigado()) return { situacao: "nao_verificado", descricao: "Consulta à Receita ainda não configurada" };
+  const m = String(nascIso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return { situacao: "sem_nascimento", descricao: "Informe a data de nascimento para consultar o CPF." };
+  const nasc = `${m[3]}${m[2]}${m[1]}`, chave = await sha(cpf + ":" + nasc);
+  const { data: c } = await adm.from("ata_cpf_cache").select("resultado, quando").eq("chave", chave).maybeSingle();
+  if (c && Date.now() - new Date(c.quando).getTime() < 30 * 86400000) return { ...c.resultado, cache: true };
+  const { count } = await adm.from("ata_cpf_log").select("*", { count: "exact", head: true }).eq("escola_id", escolaId).gte("quando", new Date(Date.now() - 86400000).toISOString());
+  if ((count || 0) >= 120) return { situacao: "indisponivel", descricao: "Limite diário de consultas atingido. Tente amanhã ou fale com a FAG." };
+  let res: any;
   try {
-    if (!tokenSerpro || tokenSerpro.ate < Date.now()) {
-      const t = await fetch("https://gateway.apiserpro.serpro.gov.br/token", { method: "POST", signal: AbortSignal.timeout(8000),
-        headers: { Authorization: "Basic " + btoa(`${Deno.env.get("SERPRO_KEY")}:${Deno.env.get("SERPRO_SECRET")}`), "Content-Type": "application/x-www-form-urlencoded" },
-        body: "grant_type=client_credentials" });
-      if (!t.ok) throw new Error("token " + t.status);
-      const j = await t.json(); tokenSerpro = { v: j.access_token, ate: Date.now() + Math.max(60, (j.expires_in || 3000) - 60) * 1000 };
-    }
-    const base = Deno.env.get("SERPRO_CPF_URL") || "https://gateway.apiserpro.serpro.gov.br/consulta-cpf-df/v1/cpf/";
-    const r = await fetch(base + cpf, { headers: { Authorization: "Bearer " + tokenSerpro.v, Accept: "application/json" }, signal: AbortSignal.timeout(10000) });
-    if (r.status === 404) return { situacao: "irregular", descricao: "CPF não encontrado na Receita" };
-    if (!r.ok) throw new Error("consulta " + r.status);
-    const j = await r.json();
-    const cod = String(j?.situacao?.codigo ?? ""), desc = String(j?.situacao?.descricao ?? "");
-    return { situacao: cod === "0" ? "regular" : "irregular", descricao: desc || (cod === "0" ? "Regular" : "Irregular"), nomeReceita: j?.nome || "", nascReceita: dig(j?.nascimento) };
+    const base = Deno.env.get("SERPRO_CPF_URL") || "https://gateway.apiserpro.serpro.gov.br/consulta-cpf-df/v3/cpf/";
+    let r = await fetch(`${base}${cpf}/${nasc}`, { headers: { Authorization: "Bearer " + await tokenServ(), Accept: "application/json" }, signal: AbortSignal.timeout(12000) });
+    if (r.status === 401) { tokenSerpro = null; r = await fetch(`${base}${cpf}/${nasc}`, { headers: { Authorization: "Bearer " + await tokenServ(), Accept: "application/json" }, signal: AbortSignal.timeout(12000) }); }
+    const j: any = await r.json().catch(() => ({}));
+    if ([200, 206, 404].includes(r.status)) await adm.from("ata_cpf_log").insert({ escola_id: escolaId });   // consultas cobradas pelo Serpro
+    if (r.status === 404 && j?.erro === "DATA_NASCIMENTO_DIVERGENTE") res = { situacao: "divergente", descricao: "A data de nascimento não confere com a da Receita Federal. Confira com a pessoa." };
+    else if (r.status === 404) res = { situacao: "irregular", descricao: "CPF não encontrado na Receita Federal. Confira o número." };
+    else if (r.status === 400) res = { situacao: "invalido", descricao: j?.erro === "DATA_NASCIMENTO_INVALIDA" ? "Data de nascimento inválida." : "CPF inválido." };
+    else if (r.status === 200 || r.status === 206) {
+      const cod = String(j?.situacao?.codigo ?? "");
+      res = cod === "0" ? { situacao: "regular", descricao: "Regular", nomeHash: await sha(norm(j?.nome || "")) }
+        : { situacao: "irregular", codigo: cod, descricao: `CPF com situação "${j?.situacao?.descricao || cod}" na Receita Federal. ${MOTIVO[cod] || "Troque o membro ou peça para regularizar."}` };
+    } else throw new Error("Serpro " + r.status);
   } catch (e) {
-    return { situacao: "indisponivel", descricao: "Consulta à Receita fora do ar: " + String((e as Error).message || e).slice(0, 60) };
+    return { situacao: "indisponivel", descricao: "Não foi possível consultar a Receita agora (" + String((e as Error).message || e).slice(0, 40) + "). Tente de novo em alguns minutos." };
   }
+  await adm.from("ata_cpf_cache").upsert({ chave, resultado: res, quando: new Date().toISOString() });
+  return res;
 }
 // devolve para a tela só o necessário (nunca o nome que está na Receita)
-function resumoCpf(r: any, nome: string, nasc: string) {
+async function resumoCpf(r: any, nome: string) {
   const out: any = { situacao: r.situacao, descricao: r.descricao };
-  if (r.nomeReceita) out.nomeConfere = norm(r.nomeReceita) === norm(nome);
-  if (r.nascReceita && nasc) { const [a, m, d] = String(nasc).split("-"); out.nascConfere = r.nascReceita === `${d}${m}${a}`; }
+  if (r.nomeHash && nome) out.nomeConfere = (await sha(norm(nome))) === r.nomeHash;
   return out;
 }
 
@@ -122,13 +151,18 @@ Deno.serve(async (req) => {
       const ctx: any = await contexto(b.chave); if (ctx.erro) return json({ erro: ctx.erro }, 403);
       if (b.acao === "cep") { const c = await buscarCep(b.cep); return json(c); }
       if (b.acao === "cpf") {
-        const cpf = dig(b.cpf); if (!cpfValido(cpf)) return json({ situacao: "invalido", descricao: "CPF inválido (dígitos não conferem)" });
-        if (serproLigado()) {
-          const { count } = await adm.from("ata_cpf_log").select("*", { count: "exact", head: true }).eq("escola_id", ctx.escola_id).gte("quando", new Date(Date.now() - 86400000).toISOString());
-          if ((count || 0) >= 150) return json({ situacao: "indisponivel", descricao: "Limite diário de consultas atingido. Tente amanhã ou fale com a FAG." });
-          await adm.from("ata_cpf_log").insert({ escola_id: ctx.escola_id });
-        }
-        return json(resumoCpf(await consultarReceita(cpf), b.nome, b.nascimento));
+        const cpf = dig(b.cpf); if (!cpfValido(cpf)) return json({ situacao: "invalido", descricao: "CPF inválido (os dígitos não conferem). Confira o número." });
+        return json(await resumoCpf(await consultarReceita(adm, cpf, b.nascimento, ctx.escola_id), b.nome));
+      }
+      if (b.acao === "rascunho") {
+        if (!["pendente", "enviada", "ajuste"].includes(ctx.status)) return json({ erro: "ATA_FECHADA" }, 409);
+        const txtd = JSON.stringify(b.dados || {}); if (txtd.length > 300000) return json({ erro: "RASCUNHO_GRANDE" }, 413);
+        const agora = new Date().toISOString(), camp = ctx.campanha || {};
+        const { error } = ctx.id
+          ? await adm.from("ata_eleicoes").update({ rascunho: b.dados || {}, rascunho_em: agora }).eq("id", ctx.id)
+          : await adm.from("ata_eleicoes").insert({ escola_id: ctx.escola_id, tipo: "bienal", ciclo: camp.ciclo, status: "pendente", cartorio: ctx.cartorio || null, rascunho: b.dados || {}, rascunho_em: agora });
+        if (error) return json({ erro: "FALHA_GRAVAR" }, 500);
+        return json({ ok: true, em: agora });
       }
       return json({ erro: "Pedido inválido." }, 400);
     }
@@ -198,13 +232,12 @@ Deno.serve(async (req) => {
           else anexosNovos.push({ cargo: c, file: f });
         } else if (!jaTem) err(k("rne"), "Membro estrangeiro: anexe a cópia autenticada do RNE (art. 117 da Lei 13.445/2017).");
       }
-      // CPF na Receita (só quando os dígitos conferem)
-      if (cpfValido(cpf)) {
-        const r: any = await consultarReceita(cpf);
-        checagens.cpf[c] = resumoCpf(r, p.nome, p.nascimento);
-        if (serproLigado()) await adm.from("ata_cpf_log").insert({ escola_id: ctx.escola_id });
-        if (r.situacao === "irregular") err(k("cpf"), `CPF ${r.descricao || "irregular"} na Receita Federal. Regularize antes de enviar.`);
-        else if (checagens.cpf[c].nascConfere === false) err(k("nascimento"), "A data de nascimento não confere com a Receita Federal.");
+      // CPF na Receita (reaproveita a consulta feita durante o preenchimento)
+      if (cpfValido(cpf) && /^\d{4}-\d{2}-\d{2}$/.test(p.nascimento || "")) {
+        const r: any = await consultarReceita(adm, cpf, p.nascimento, ctx.escola_id);
+        checagens.cpf[c] = await resumoCpf(r, p.nome);
+        if (r.situacao === "irregular" || r.situacao === "invalido") err(k("cpf"), r.descricao);
+        else if (r.situacao === "divergente") err(k("nascimento"), r.descricao);
       }
     }
     if (Object.keys(erros).length) return json({ erro: "DADOS_INVALIDOS", erros, checagens }, 422);
@@ -223,7 +256,7 @@ Deno.serve(async (req) => {
     }
     const row = { escola_id: ctx.escola_id, tipo: "bienal", ciclo: camp.ciclo, status: "enviada", cartorio: cart || null, dados: d, checagens, anexos,
       enviada_em: new Date().toISOString(), enviada_por: txt(d.enviado_por, 120) || "escola", envios: (ctx.envios || 0) + 1 };
-    const { error: e3 } = await adm.from("ata_eleicoes").upsert(row, { onConflict: "escola_id,tipo,ciclo" });
+    const { error: e3 } = await adm.from("ata_eleicoes").upsert({ ...row, rascunho: null, rascunho_em: null }, { onConflict: "escola_id,tipo,ciclo" });
     if (e3) return json({ erro: "FALHA_GRAVAR" }, 500);
     return json({ ok: true, checagens });
   } catch (e) {

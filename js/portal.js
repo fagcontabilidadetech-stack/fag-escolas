@@ -269,15 +269,39 @@ const fmtCep = v => { const d = onlyDig(v).slice(0, 8); return d.length > 5 ? d.
 function iniciarAta(){
   const a = P.d.ata; if (A.d && A._chave === P.key) return;
   A._chave = P.key; A.cpf = { ...(a.checagens?.cpf || {}) }; A.cepOk = {};
-  let rasc = null; try { rasc = JSON.parse(sessionStorage.getItem(RASC())); } catch {}
-  A.d = rasc || structuredClone(a.dados || {}) || {};
+  let ses = null; try { ses = JSON.parse(sessionStorage.getItem(RASC())); } catch {}
+  if (ses && !ses.em) ses = { em: "", d: ses };
+  const srv = a.rascunho ? { em: a.rascunhoEm || "", d: a.rascunho } : null;
+  const rasc = [ses, srv].filter(Boolean).sort((x, y) => String(y.em).localeCompare(String(x.em)))[0]?.d || null;
+  A.salvoEm = a.rascunhoEm || null; A.sujo = false;
+  A.d = structuredClone(rasc || a.dados || {});
   if (!a.dados && !rasc){
     A.d = { nome_estatuto: a.nomeEstatuto || "", dre: ATA.dreDoCrm(a.dre), endereco: a.enderecoEstatuto || {}, membros: {} };
   }
   A.d.membros ||= {}; A.d.endereco ||= {};
   for (const c of [...ATA.cargos(a.cartorio), "PANT"]) A.d.membros[c] ||= { doc_tipo: "rg", orgao_rg: "SSP/SP", uf: "SP", cidade: "SÃO PAULO" };
 }
-const salvarRascunho = (() => { let tm; return () => { clearTimeout(tm); tm = setTimeout(() => { try { sessionStorage.setItem(RASC(), JSON.stringify(A.d)); } catch {} }, 400); }; })();
+// rascunho: fica no navegador na hora e é salvo na FAG (servidor) alguns segundos depois de parar de digitar
+const salvarRascunho = (() => { let tm, tm2; return () => {
+  A.sujo = true; mostrarSalvo();
+  clearTimeout(tm); tm = setTimeout(() => { try { sessionStorage.setItem(RASC(), JSON.stringify({ em: new Date().toISOString(), d: A.d })); } catch {} }, 400);
+  clearTimeout(tm2); tm2 = setTimeout(() => salvarRascunhoServidor(), 20000);
+}; })();
+async function salvarRascunhoServidor(manual){
+  if (!A.d || !P.d?.ata || !["pendente", "enviada", "ajuste"].includes(P.d.ata.status)) return;
+  if (!A.sujo && !manual) return;
+  try {
+    const dados = structuredClone(A.d);
+    const r = P.api.demo ? await P.api.rpc("portal_demo_ata_rascunho", { p_chave: P.key, dados }) : await P.api.fn("portal-ata", { acao: "rascunho", chave: P.key, dados });
+    A.salvoEm = r?.em || new Date().toISOString(); A.sujo = false; P.d.ata.rascunho = dados; P.d.ata.rascunhoEm = A.salvoEm; mostrarSalvo();
+    if (manual) toast("Rascunho salvo. Você pode continuar depois, de qualquer computador.");
+  } catch (e){ if (manual) toast("Não foi possível salvar agora: " + msgErro(e)); mostrarSalvo(true); }
+}
+function mostrarSalvo(falhou){
+  const el = document.getElementById("ataSalvo"); if (!el) return;
+  el.textContent = falhou ? "⚠ Não foi possível salvar o rascunho agora. Tente o botão Salvar rascunho." : A.sujo ? "Alterações ainda não salvas na FAG…" : A.salvoEm ? `✔ Rascunho salvo em ${fmtDate(A.salvoEm)}` : "";
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && A.sujo) salvarRascunhoServidor(); });
 
 const campo = (path, label, { tipo = "text", ph = "", max = 120, cls = "", opts = null, extra = "", dica = "" } = {}) => {
   const v = pegar(A.d, path) ?? "", er = A.erros[path];
@@ -295,11 +319,13 @@ function blocoEndereco(base, { cidadeLivre = false } = {}){
     <div class="grid3"><div style="grid-column:span 2">${campo(b + "cidade", "Cidade *", { extra: travado(b + "cidade") })}</div>${campo(b + "uf", "UF *", { max: 2, extra: travado(b + "uf") })}</div>`;
 }
 function selCpf(c){
-  const r = A.cpf[c]; if (!r) return "";
-  const cls = r.situacao === "regular" && r.nascConfere !== false ? "ok" : r.situacao === "irregular" || r.situacao === "invalido" || r.nascConfere === false ? "bad" : "warn";
-  const txt = r.situacao === "regular" ? (r.nascConfere === false ? "Regular, mas a data de nascimento não confere com a Receita" : "✔ CPF regular na Receita Federal")
-    : r.situacao === "nao_verificado" ? "✔ CPF válido (situação na Receita será conferida pela FAG)" : r.situacao === "indisponivel" ? "⚠ " + r.descricao : "✖ " + (r.descricao || "CPF irregular");
-  return `<span class="pill-cpf ${cls}">${esc(txt)}</span>`;
+  const r = A.cpf[c]; if (!r) return `<span class="small muted">A situação do CPF é consultada na Receita quando CPF e data de nascimento estiverem preenchidos.</span>`;
+  const ruim = ["irregular", "invalido", "divergente"].includes(r.situacao);
+  const cls = r.situacao === "regular" ? "ok" : ruim ? "bad" : "warn";
+  const txt = r.situacao === "regular" ? "✔ CPF regular na Receita Federal" + (r.nomeConfere === false ? " (confira se o nome está igual ao documento)" : "")
+    : r.situacao === "nao_verificado" ? "✔ CPF válido (a situação na Receita será conferida pela FAG)"
+    : ["indisponivel", "sem_nascimento"].includes(r.situacao) ? "ⓘ " + r.descricao : "✖ " + (r.descricao || "CPF irregular");
+  return `<span class="pill-cpf ${cls}">${esc(txt)}</span>${ruim && r.situacao !== "divergente" && r.situacao !== "invalido" ? `<div class="small" style="margin-top:4px">Esta pessoa não pode ser eleita enquanto o CPF não estiver regular. <a href="#" data-trocar="${c}">Trocar membro</a></div>` : ""}`;
 }
 function statusPessoa(c){
   const ctx = { cart: P.d.ata.cartorio, posse: P.d.ata.campanha?.posse, anexos: P.d.ata.anexos || [], novosRne: A.rne };
@@ -363,8 +389,9 @@ function tAta(el){
       ${ATA.GRUPOS(cart).map(([tit, cs], i) => `<h3 style="margin-top:18px">${4 + i}. ${tit}${cart === "8º" && i === 1 ? " <span class='small muted'>(no 8º Cartório são 5 conselheiros, sem presidente do Conselho)</span>" : ""}</h3>${cs.map(pessoaHTML).join("")}`).join("")}
     </div>
     <div class="card">${fechado ? "" : `<label class="f">Quem está preenchendo</label><input class="in" id="ataQuem" maxlength="110" placeholder="Seu nome" value="${esc(A.d.enviado_por || "")}" style="margin-bottom:10px">
-      <button class="btn big ok" id="btAta">${st === "pendente" ? "Enviar ATA para a FAG" : "Reenviar ATA"}</button>`}
-      <div class="err" id="ataErr">${esc(A.msgEnvio)}</div><p class="small muted" style="margin:8px 0 0">O que você digitou fica guardado neste navegador até enviar.</p></div>`;
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn big ok" id="btAta">${st === "pendente" ? "Enviar ATA para a FAG" : "Reenviar ATA"}</button><button class="btn big sec" id="btRasc">💾 Salvar rascunho</button></div>`}
+      <div class="err" id="ataErr">${esc(A.msgEnvio)}</div><p class="small muted" style="margin:8px 0 0" id="ataSalvo"></p>
+      <p class="small muted" style="margin:4px 0 0">Não terminou? Salve o rascunho e continue depois, até de outro computador, com a mesma chave. O rascunho também é salvo sozinho enquanto você preenche. Os anexos (RNE) são enviados junto com a ATA.</p></div>`;
   if (fechado) $$("#ataForm input, #ataForm select", el).forEach(i => i.disabled = true);
   ligarAta(el);
 }
@@ -386,16 +413,26 @@ async function buscarCepAta(base){
     else { const c = base.split(".")[1]; A.abertos.add(c); redesenharPessoa(c); }
   } catch (e){ if (err) err.textContent = e.message; }
 }
+// consulta a Receita assim que CPF e data de nascimento estão preenchidos (cada CPF + data é consultado uma vez só)
 async function checarCpf(c){
-  const p = A.d.membros[c], cpf = onlyDig(p.cpf || ""), box = document.querySelector(`[data-cpfst="${c}"]`);
+  const p = A.d.membros[c], cpf = onlyDig(p.cpf || ""), nasc = p.nascimento || "", box = document.querySelector(`[data-cpfst="${c}"]`);
   if (cpf.length !== 11){ delete A.cpf[c]; if (box) box.innerHTML = ""; return atualizarStatus(c); }
-  if (!ATA.cpfValido(cpf)){ A.cpf[c] = { situacao: "invalido", descricao: "CPF inválido (os dígitos não conferem)" }; }
+  const k = cpf + ":" + nasc;
+  if (A.cpf[c]?.k === k && A.cpf[c].situacao !== "indisponivel") return;
+  if (!ATA.cpfValido(cpf)) A.cpf[c] = { k, situacao: "invalido", descricao: "CPF inválido (os dígitos não conferem). Confira o número." };
+  else if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) A.cpf[c] = { k, situacao: "sem_nascimento", descricao: "Informe a data de nascimento para consultar o CPF na Receita." };
   else {
-    if (box) box.innerHTML = `<span class="small muted">Consultando a Receita Federal…</span>`;
-    try { A.cpf[c] = P.api.demo ? demoCpf(cpf) : await P.api.fn("portal-ata", { acao: "cpf", chave: P.key, cpf, nascimento: p.nascimento || "", nome: p.nome || "" }); }
-    catch { A.cpf[c] = { situacao: "indisponivel", descricao: "Não foi possível consultar a Receita agora. Tente de novo em instantes." }; }
+    if (box) box.innerHTML = `<span class="small muted">⏳ Consultando a Receita Federal…</span>`;
+    try { A.cpf[c] = { k, ...(P.api.demo ? demoCpf(cpf, nasc) : await P.api.fn("portal-ata", { acao: "cpf", chave: P.key, cpf, nascimento: nasc, nome: p.nome || "" })) }; }
+    catch { A.cpf[c] = { k, situacao: "indisponivel", descricao: "Não foi possível consultar a Receita agora. Tente de novo em instantes." }; }
   }
   if (box) box.innerHTML = selCpf(c); atualizarStatus(c);
+}
+function trocarMembro(c){
+  if (!confirm(`Apagar os dados de ${ATA.ROTULO[c]} para informar outra pessoa?`)) return;
+  A.d.membros[c] = { doc_tipo: "rg", orgao_rg: "SSP/SP", uf: "SP", cidade: "SÃO PAULO" }; delete A.cpf[c]; delete A.rne[c];
+  Object.keys(A.erros).forEach(k => k.startsWith(`membros.${c}.`) && delete A.erros[k]);
+  A.abertos.add(c); redesenharPessoa(c); salvarRascunho();
 }
 function ligarAta(el){
   const form = $("#ataForm", el); if (!form) return;
@@ -420,20 +457,24 @@ function ligarAta(el){
     if (i.dataset.rerender){ A.abertos.add(i.dataset.rerender); redesenharPessoa(i.dataset.rerender); }
     if (i.dataset.rg) i.value = A.d.membros[i.dataset.f.split(".")[1]].rg = fmtRg(i.value);
   });
-  form.addEventListener("focusout", e => { const i = e.target; if (i.dataset?.cpf) checarCpf(i.dataset.cpf);
-    if (/\.nascimento$/.test(i.dataset?.f || "")){ const c = i.dataset.f.split(".")[1]; if (A.cpf[c]?.situacao === "regular" || A.cpf[c]?.nascConfere === false) checarCpf(c); } });
+  form.addEventListener("focusout", e => { const i = e.target; if (i.dataset?.cpf) checarCpf(i.dataset.cpf); });
+  form.addEventListener("change", e => { const f = e.target.dataset?.f || ""; if (/^membros\.\w+\.nascimento$/.test(f)) checarCpf(f.split(".")[1]); });
+  form.addEventListener("input", e => { const i = e.target; if (i.dataset?.cpf && onlyDig(i.value).length === 11 && A.d.membros[i.dataset.cpf]?.nascimento) checarCpf(i.dataset.cpf); });
+  form.addEventListener("click", e => { const t = e.target.closest("[data-trocar]"); if (t){ e.preventDefault(); trocarMembro(t.dataset.trocar); } });
   form.addEventListener("click", e => { const a = e.target.closest("[data-copiar]"); if (!a) return; e.preventDefault();
     A.d.membros.PANT = structuredClone(A.d.membros[a.dataset.copiar]); delete A.d.membros.PANT.vinculo; A.cpf.PANT = A.cpf[a.dataset.copiar];
     A.abertos.add("PANT"); redesenharPessoa("PANT"); salvarRascunho(); toast("Dados copiados do novo presidente"); });
   $("#btAta", el)?.addEventListener("click", enviarAta);
+  $("#btRasc", el)?.addEventListener("click", () => salvarRascunhoServidor(true));
+  mostrarSalvo();
 }
 async function enviarAta(){
   const a = P.d.ata, ctx = { cart: a.cartorio, posse: a.campanha?.posse, anexos: a.anexos || [], novosRne: A.rne };
   A.d.enviado_por = $("#ataQuem")?.value.trim() || (P.staff ? "FAG – " + P.staff.nome : "");
   A.erros = ATA.conferirAta(A.d, ctx);
   for (const c of [...ATA.cargos(a.cartorio), "PANT"]){ const r = A.cpf[c];
-    if (r && ["irregular", "invalido"].includes(r.situacao)) A.erros[`membros.${c}.cpf`] = r.situacao === "invalido" ? r.descricao : `CPF com situação "${r.descricao || "irregular"}" na Receita Federal. A pessoa precisa regularizar antes do envio.`;
-    if (r?.nascConfere === false) A.erros[`membros.${c}.nascimento`] = "A data de nascimento não confere com a Receita Federal."; }
+    if (r && ["irregular", "invalido"].includes(r.situacao)) A.erros[`membros.${c}.cpf`] = r.descricao;
+    if (r?.situacao === "divergente") A.erros[`membros.${c}.nascimento`] = r.descricao; }
   const ajustar = e => { const out = {}; for (const [k, m] of Object.entries(e)) out[/^(PRES|VICE|SECRET|TESOUR|VOGAL\d|PCF|CONS\d|PANT)\./.test(k) ? "membros." + k : k] = m; return out; };
   A.erros = ajustar(A.erros);
   const n = Object.keys(A.erros).length;
@@ -447,7 +488,7 @@ async function enviarAta(){
       await P.api.fn("portal-ata", fd);
     }
     try { sessionStorage.removeItem(RASC()); } catch {}
-    A.rne = {}; A.d = null; toast("ATA enviada para a FAG!"); await carregar(); window.scrollTo({ top: 0, behavior: "smooth" });
+    A.rne = {}; A.d = null; A.sujo = false; toast("ATA enviada para a FAG!"); await carregar(); window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (e){
     const srv = e.dados?.erros;
     if (srv){ A.erros = ajustar(srv); if (e.dados.checagens?.cpf) Object.assign(A.cpf, e.dados.checagens.cpf); A.msgEnvio = "A conferência encontrou problemas (marcados em vermelho). Corrija e envie de novo."; return mostrarErrosAta(); }
@@ -464,4 +505,7 @@ function mostrarErrosAta(){
 const CEPS_DEMO = { "01310100": ["Avenida Paulista", "Bela Vista", "São Paulo", "SP"], "03519010": ["Rua Visconde do Uruguai", "Vila Euthalia", "São Paulo", "SP"],
   "08430560": ["Rua Maria Amélia de Assunção", "Jardim Etelvina", "São Paulo", "SP"], "08655490": ["Rua Alexandre Rossi", "Vila Helena", "Suzano", "SP"], "07000000": ["", "", "Guarulhos", "SP"] };
 function demoCep(cep){ const r = CEPS_DEMO[cep]; return r ? { cep, logradouro: r[0], bairro: r[1], cidade: r[2], uf: r[3] } : { erro: "CEP_NAO_ENCONTRADO" }; }
-function demoCpf(cpf){ return cpf === "11144477735" ? { situacao: "irregular", descricao: "Suspensa" } : { situacao: "nao_verificado", descricao: "Demonstração" }; }
+function demoCpf(cpf, nasc){
+  if (cpf === "11144477735") return { situacao: "irregular", descricao: 'CPF com situação "Suspensa" na Receita Federal. Suspensa: a pessoa precisa regularizar o CPF na Receita Federal antes de ser eleita.' };
+  if (nasc === "1900-01-01") return { situacao: "divergente", descricao: "A data de nascimento não confere com a da Receita Federal. Confira com a pessoa." };
+  return { situacao: "regular", descricao: "Regular" }; }

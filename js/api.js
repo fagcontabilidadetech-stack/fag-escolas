@@ -156,7 +156,7 @@ function demoApi(){
         ata: (() => { const ca = T("config").find(x => x.chave === "campanha_ata")?.valor; const x = T("ata_eleicoes").find(y => y.escola_id === e.id && y.tipo === "bienal" && y.ciclo === ca?.ciclo);
           if (!ca?.aberto && !x) return null;
           return { campanha: ca, cartorio: e.cartorio || null, nomeEstatuto: e.nome_estatuto || null, enderecoEstatuto: e.endereco_estatuto || null, status: x?.status || "pendente", dre: e.dre,
-            dados: x?.dados || null, checagens: x?.checagens || null, anexos: x?.anexos || [], obsFag: x?.obs_fag || null, enviadaEm: x?.enviada_em || null, decididoEm: x?.decidido_em || null,
+            dados: x?.dados || null, checagens: x?.checagens || null, anexos: x?.anexos || [], rascunho: x?.rascunho || null, rascunhoEm: x?.rascunho_em || null, obsFag: x?.obs_fag || null, enviadaEm: x?.enviada_em || null, decididoEm: x?.decidido_em || null,
             arquivos: x?.status === "aprovada" ? x.arquivos || [] : [] }; })(),
         faq: T("faq").filter(f => f.publicado !== false).sort((p, q) => (p.ordem || 100) - (q.ordem || 100)).map(f => ({ categoria: f.categoria, pergunta: f.pergunta, resposta: f.resposta })),
         proposta: c ? { mensalidade: c.honorario, status: c.proposta_status, ata: c.ata, scan: c.scan, guia: c.guia, respNome: c.resp_nome, respCpf: c.resp_cpf, respRg: c.resp_rg,
@@ -176,13 +176,18 @@ function demoApi(){
         resp_email: p.email, resp_tel: p.telefone, obs_escola: p.obsEscola, proposta_status: "enviada", enviada_em: now(), enviada_por: p.enviadaPor || "escola" });
       save(); return { ok: true };
     }
+    if (fn === "portal_demo_ata_rascunho"){
+      const ca = T("config").find(x => x.chave === "campanha_ata").valor;
+      let x = T("ata_eleicoes").find(y => y.escola_id === e.id && y.tipo === "bienal" && y.ciclo === ca.ciclo);
+      if (!x) x = ins("ata_eleicoes", { escola_id: e.id, tipo: "bienal", ciclo: ca.ciclo, status: "pendente", envios: 0, anexos: [], arquivos: [] });
+      x.rascunho = a.dados; x.rascunho_em = now(); save(); return { ok: true, em: x.rascunho_em }; }
     if (fn === "portal_demo_ata"){
       const ca = T("config").find(x => x.chave === "campanha_ata").valor;
       let x = T("ata_eleicoes").find(y => y.escola_id === e.id && y.tipo === "bienal" && y.ciclo === ca.ciclo);
       if (x && !["pendente", "enviada", "ajuste"].includes(x.status)) throw new Error("ATA_FECHADA");
       if (!x) x = ins("ata_eleicoes", { escola_id: e.id, tipo: "bienal", ciclo: ca.ciclo, envios: 0, anexos: [], arquivos: [] });
       const anexos = (x.anexos || []).filter(a2 => !a.rne?.[a2.cargo]).concat(Object.entries(a.rne || {}).map(([c, n]) => ({ cargo: c, nome: `RNE ${c} - ${n}`, path: `${e.id}/atas/${ca.ciclo}/rne_${c}_${n}` })));
-      Object.assign(x, { status: "enviada", cartorio: e.cartorio || null, dados: a.dados, anexos, checagens: { cpf: {}, cep: {}, receita: false, conferido_em: now() }, enviada_em: now(), enviada_por: a.dados?.enviado_por || "escola", envios: (x.envios || 0) + 1 });
+      Object.assign(x, { status: "enviada", cartorio: e.cartorio || null, dados: a.dados, anexos, checagens: { cpf: {}, cep: {}, receita: false, conferido_em: now() }, enviada_em: now(), enviada_por: a.dados?.enviado_por || "escola", envios: (x.envios || 0) + 1, rascunho: null, rascunho_em: null });
       save(); return { ok: true }; }
     if (fn === "portal_nova_solicitacao"){ const t = ins("tarefas", { escola_id: e.id, titulo: a.p_titulo, descricao: a.p_descricao, verba: a.p_verba, origem: "escola", visivel_escola: true, criado_por: "Escola", criado_em: now(), status: "a_fazer", responsaveis: a.p_para ? [a.p_para] : [], arquivos: [] }); save(); return { ok: true, id: t.id }; }
     if (fn === "portal_comentar"){ const id = crypto.randomUUID(); T("comentarios").push({ id, tarefa_id: a.p_tarefa, autor_tipo: "escola", autor_nome: "Escola", texto: a.p_texto, criado_em: now(), arquivos: [] });

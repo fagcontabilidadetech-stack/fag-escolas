@@ -1,7 +1,7 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
-import { getApi } from "./api.js?v=20261209d";
-import * as ATA from "./ata.js?v=20261209d";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261209d";
+import { getApi } from "./api.js?v=20261209e";
+import * as ATA from "./ata.js?v=20261209e";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261209e";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
 const SERV = {
@@ -285,7 +285,7 @@ function iniciarAta(){
     if (ehVac()) Object.assign(A.d, { chamada: "segunda", saidas: [], composicao: composicaoAtual(a.cartorio) });
   }
   A.d.membros ||= {}; A.d.endereco ||= {};
-  if (ehVac()){ A.d.saidas ||= []; A.d.composicao ||= {}; }
+  if (ehVac()){ A.d.saidas ||= []; A.d.composicao ||= {}; A.d.conselho ||= ATA.conselhoPadrao(a.cartorio); }
   for (const c of ehVac() ? [...A.d.saidas.map(x => x.cargo).filter(Boolean), "PANT"] : [...ATA.cargos(a.cartorio), "PANT"]) A.d.membros[c] ||= novaPessoa();
 }
 const novaPessoa = () => ({ doc_tipo: "rg", orgao_rg: "SSP/SP", uf: "SP", cidade: "SÃO PAULO" });
@@ -294,7 +294,7 @@ function composicaoAtual(cart){
   const regs = [P.d.ata, ...(P.d.vacancias || [])].filter(r => r?.status === "aprovada" && r.dados).sort((x, y) => String(y.decididoEm || "").localeCompare(String(x.decididoEm || "")));
   const r = regs[0]; if (!r) return {};
   const out = {};
-  for (const c of ATA.cargos(cart)) out[c] = r.dados.composicao?.[c] && !(r.dados.saidas || []).some(x => x.cargo === c) ? r.dados.composicao[c] : (r.dados.membros?.[c]?.nome || r.dados.composicao?.[c] || "");
+  for (const c of [...new Set([...ATA.cargosVac(cart, "pcf"), ...ATA.cargosVac(cart, "cons5")])]) out[c] = r.dados.composicao?.[c] && !(r.dados.saidas || []).some(x => x.cargo === c) ? r.dados.composicao[c] : (r.dados.membros?.[c]?.nome || r.dados.composicao?.[c] || "");
   return out;
 }
 // rascunho: fica no navegador na hora e é salvo na FAG (servidor) alguns segundos depois de parar de digitar
@@ -442,7 +442,7 @@ function tVac(el){
   const fechado = !["pendente", "enviada", "ajuste"].includes(st);
   const msg = st === "enviada" ? `<div class="notice warn"><b>ATA enviada em ${fmtDate(v.enviadaEm)}</b> e aguardando a revisão da FAG. Se precisar corrigir algo, altere e envie de novo.</div>`
     : st === "ajuste" ? `<div class="notice warn"><b>A FAG pediu um ajuste:</b><br>${esc(v.obsFag || "")}</div>` : "";
-  const cs = ATA.cargos(cart), saidas = A.d.saidas, vagos = saidas.map(x => x.cargo).filter(Boolean);
+  const cs = ATA.cargosVac(cart, A.d.conselho), saidas = A.d.saidas, vagos = saidas.map(x => x.cargo).filter(Boolean);
   const g = ATA.gestaoDe(A.d.data_assembleia);
   const optsCargo = cs.map(c => [c, ATA.CARGO_ATA[c]]);
   const saidaHTML = (x, i) => `<div class="card" style="background:#fbfaf6;padding:12px;margin:8px 0">
@@ -462,6 +462,7 @@ function tVac(el){
       <div class="grid2">${campo("data_edital", "Data do Edital de Convocação *", { tipo: "date" })}${campo("data_assembleia", "Data da assembleia *", { tipo: "date", extra: `data-redraw="1"` })}</div>
       <div class="grid3">${campo("hora1", "1ª chamada *", { tipo: "time" })}${campo("hora2", "2ª chamada *", { tipo: "time" })}${campo("chamada", "A assembleia começou na *", { opts: [["primeira", "1ª chamada"], ["segunda", "2ª chamada"]] })}</div>
       ${campo("SANT_NOME", "Secretário(a) que registra a ata *", { max: 110 })}
+      ${campo("conselho", "Como é o Conselho Fiscal no Estatuto da APM? *", { opts: ATA.CONSELHO_OPCOES, extra: `data-redraw="1"`, dica: "São sempre 5 pessoas. Confira no Estatuto se há um Presidente do Conselho Fiscal ou 5 Conselheiros." })}
       <h3 style="margin-top:18px">3. Cargos que ficaram vagos</h3><div class="ferr" data-err="saidas">${esc(A.erros.saidas || "")}</div>
       ${saidas.map(saidaHTML).join("")}${fechado ? "" : `<button class="btn sec" id="btSaida" type="button">+ Adicionar cargo vago</button>`}
       <h3 style="margin-top:18px">4. Presidente que conduz a assembleia</h3>${pessoaHTML("PANT")}

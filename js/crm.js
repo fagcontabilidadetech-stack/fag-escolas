@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261209d";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209d";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209d";
-import { abrirImportador } from "./importador.js?v=20261209d";
-import * as ATA from "./ata.js?v=20261209d";
+import { getApi } from "./api.js?v=20261209e";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209e";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209e";
+import { abrirImportador } from "./importador.js?v=20261209e";
+import * as ATA from "./ata.js?v=20261209e";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -666,7 +666,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261209d");
+const ctrMod = () => import("./contrato.js?v=20261209e");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");
@@ -1436,9 +1436,10 @@ async function analisarVac(x, done){
       <tbody>${saidas.map(s => `<tr><td><b>${esc(ATA.CARGO_ATA[s.cargo] || s.cargo)}</b></td><td>${esc(s.nome || "")}</td><td>${esc(motivo(s))}</td></tr>`).join("")}</tbody></table>
     <h3 style="margin:12px 0 4px">Eleitos e presidente que conduz</h3>
     <div style="overflow:auto;max-height:40vh;border:1px solid var(--line);border-radius:10px"><table class="bd" style="font-size:12.5px"><thead><tr><th>Cargo</th><th>Nome</th><th>CPF / Receita</th><th>Documento</th><th>Estado civil · vínculo</th><th>Endereço / CEP</th></tr></thead>
-      <tbody>${[...ATA.cargos(cart).filter(c => vagos.includes(c)), "PANT"].map(linha).join("")}</tbody></table></div>
+      <tbody>${[...ATA.cargosVac(cart, d.conselho).filter(c => vagos.includes(c)), "PANT"].map(linha).join("")}</tbody></table></div>
     <h3 style="margin:12px 0 4px">Composição depois da eleição</h3>
-    <div class="small" style="columns:2;line-height:1.7">${ATA.cargos(cart).map(c => `<div><span class="muted">${esc(ATA.CARGO_ATA[c])}:</span> <b>${esc(vagos.includes(c) ? (d.membros?.[c]?.nome || "") + " (eleito)" : d.composicao?.[c] || "—")}</b></div>`).join("")}</div>`}
+    <div class="small muted">Conselho Fiscal: ${esc((ATA.CONSELHO_OPCOES.find(([k]) => k === (d.conselho || ATA.conselhoPadrao(cart))) || ["", ""])[1])}</div>
+    <div class="small" style="columns:2;line-height:1.7">${ATA.cargosVac(cart, d.conselho).map(c => `<div><span class="muted">${esc(ATA.CARGO_ATA[c])}:</span> <b>${esc(vagos.includes(c) ? (d.membros?.[c]?.nome || "") + " (eleito)" : d.composicao?.[c] || "—")}</b></div>`).join("")}</div>`}
     ${anexos ? `<div style="margin-top:8px"><b class="small">Anexos da escola:</b> ${anexos}</div>` : ""}
     ${docs ? `<div style="margin-top:8px"><b class="small">Documentos gerados:</b> ${docs}</div>` : ""}
     ${x.obs_fag && x.status !== "aprovada" ? `<div class="notice info small"><b>Última mensagem da FAG:</b> ${esc(x.obs_fag)}</div>` : ""}

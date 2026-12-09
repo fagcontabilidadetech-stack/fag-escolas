@@ -152,6 +152,10 @@ export const CARGO_ATA = { PRES: "Presidente da Diretoria Executiva", VICE: "Vic
 const CARGO_F = { SECRET: "Secretária", TESOUR: "Tesoureira", CONS1: "1º Conselheira", CONS2: "2º Conselheira", CONS3: "3º Conselheira", CONS4: "4º Conselheira", CONS5: "5º Conselheira" };
 export const MOTIVOS = [["renuncia", "Renúncia"], ["mudanca_unidade", "Mudança de unidade de exercício"], ["mudanca_cargo", "Mudança de cargo dentro da APM"],
   ["saida_associacao", "Não pertence mais à APM (saída do aluno ou do funcionário)"], ["falecimento", "Falecimento"], ["outro", "Outro motivo"]];
+// Conselho Fiscal da vacância: segue o Estatuto da APM — 1 Presidente + 4 Conselheiros ("pcf") ou 5 Conselheiros ("cons5")
+export const CONSELHO_OPCOES = [["pcf", "1 Presidente do Conselho + 4 Conselheiros"], ["cons5", "5 Conselheiros (sem presidente do Conselho)"]];
+export const conselhoPadrao = cart => cart === "8º" ? "cons5" : "pcf";
+export const cargosVac = (cart, cons) => [...DIRETORIA, ...((cons || conselhoPadrao(cart)) === "cons5" ? ["CONS1", "CONS2", "CONS3", "CONS4", "CONS5"] : ["PCF", "CONS1", "CONS2", "CONS3", "CONS4"])];
 export const DOCS_VAC = [["1_Edital_de_Convocacao", "Edital de Convocação"], ["2_Lista_de_Presenca", "Lista de Presença"], ["3_Ata_da_Assembleia", "Ata da Assembleia"],
   ["4_Termo_de_Posse", "Termo de Posse"], ["5_Requerimento_Cartorio_Ata", "Requerimento ao Cartório (Ata)"]];
 // gestão em vigor na data da assembleia: as gestões começam em 1º de maio dos anos ímpares (2025/2027, 2027/2029…)
@@ -191,7 +195,8 @@ export function conferirVacancia(d = {}, ctx = {}){
   const ea = d.endereco || {};
   for (const f of ["cep", "logradouro", "numero", "bairro", "cidade", "uf"]) if (!t(ea[f])) er("endereco." + f, "Obrigatório.");
   if (t(d.SANT_NOME).split(/\s+/).filter(Boolean).length < 2) er("SANT_NOME", "Nome completo.");
-  const cs = cargos(ctx.cart), saidas = d.saidas || [], vagos = new Set();
+  const cs = cargosVac(ctx.cart, d.conselho), saidas = d.saidas || [], vagos = new Set();
+  if (!["pcf", "cons5"].includes(d.conselho)) er("conselho", "Informe como é o Conselho Fiscal no Estatuto.");
   if (!saidas.length) er("saidas", "Informe pelo menos um cargo que ficou vago.");
   saidas.forEach((s, i) => {
     if (!cs.includes(s.cargo)) er(`saidas.${i}.cargo`, "Cargo.");
@@ -212,7 +217,7 @@ export function conferirVacancia(d = {}, ctx = {}){
 export function dadosVacancia(d, { escola = {}, cartorio = "" } = {}){
   const g = gestaoDe(d.data_assembleia) || {}, ea = d.endereco || {}, pant = d.membros?.PANT || {}, fem = pant.sexo === "F";
   const saidas = d.saidas || [], vagos = saidas.map(s => s.cargo);
-  const ordem = cargos(cartorio).filter(c => vagos.includes(c));
+  const CS = cargosVac(cartorio, d.conselho), ordem = CS.filter(c => vagos.includes(c));
   const cargoEleito = (c, p) => (p?.sexo === "F" && CARGO_F[c]) || CARGO_ATA[c];
   const eleitos = ordem.map(c => { const p = d.membros?.[c] || {}, x = pessoa("X", p), f = p.sexo === "F";
     return { CARGO: cargoEleito(c, p), NOME: x.X_NOME, PROFISSAO: x.X_PROFISSAO, NACIONALIDADE: x.X_NACIONALIDADE, ESTADO_CIVIL: x.X_ESTADO_CIVIL, CPF: x.X_CPF, RG: x.X_RG,
@@ -220,7 +225,7 @@ export function dadosVacancia(d, { escola = {}, cartorio = "" } = {}){
       PORTADOR: f ? "portadora" : "portador", DOMICILIADO: f ? "domiciliada" : "domiciliado" }; });
   const pares = xs => { const o = []; for (let i = 0; i < xs.length; i += 2) o.push({ A_NOME: xs[i][0], A_CARGO: xs[i][1], B_NOME: xs[i + 1]?.[0] || "", B_CARGO: xs[i + 1]?.[1] || "" }); return o; };
   const assEleitos = ordem.map(c => [up(d.membros?.[c]?.nome), `${cargoEleito(c, d.membros?.[c])} (Eleit${d.membros?.[c]?.sexo === "F" ? "a" : "o"})`]);
-  const comp = {}; for (const c of cargos(cartorio)) comp["C_" + c] = vagos.includes(c) ? up(d.membros?.[c]?.nome) : up(d.composicao?.[c]);
+  const comp = {}; for (const c of CS) comp["C_" + c] = vagos.includes(c) ? up(d.membros?.[c]?.nome) : up(d.composicao?.[c]);
   const out = {
     NOME_ESCOLA: up(d.nome_estatuto), DRE: up(d.dre), CNPJ: escola.cnpj || "", CARTORIO: cartorio || "",
     ENDERECO_APM: `${enderecoTxt(ea)} – ${up(ea.bairro)} - CEP ${fmtCep(ea.cep)}`,
@@ -231,7 +236,9 @@ export function dadosVacancia(d, { escola = {}, cartorio = "" } = {}){
     PANT_A: fem ? "a" : "o", PANT_SENHORA: fem ? "Senhora" : "Senhor", PANT_SRA: fem ? "Sra." : "Sr.", PANT_PELA: fem ? "pela" : "pelo",
     ELEITOS: eleitos, ELEITOS_ASS: pares(assEleitos),
     ASSINATURAS: pares([[up(pant.nome), "Presidente da Diretoria Executiva"], [up(d.SANT_NOME), "Secretário(a)"], ...assEleitos]),
-    COMPOSICAO: cargos(cartorio).map(c => ({ NOME: comp["C_" + c] })),
+    COMPOSICAO: CS.map(c => ({ NOME: comp["C_" + c] })),
+    // linhas do Conselho Fiscal na composição da ata (CF1..CF5: cargo e nome)
+    ...Object.fromEntries(CS.slice(-5).flatMap((c, i) => [[`CF${i + 1}_CARGO`, c === "PCF" ? "Presidente" : CARGO_ATA[c]], [`CF${i + 1}_NOME`, comp["C_" + c]]])),
     ...comp, ...pessoa("PANT", pant),
   };
   return out;

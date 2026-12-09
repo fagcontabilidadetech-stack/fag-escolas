@@ -1,7 +1,7 @@
 // ===================== camada de dados =====================
 // Usa o Supabase quando config.js tem URL e chave; senão roda em MODO DEMONSTRAÇÃO (dados só no navegador).
 import { CONFIG } from "../config.js";
-import { r2 } from "./util.js?v=20261209d";
+import { r2 } from "./util.js?v=20261209e";
 
 const PAGE = 1000;
 

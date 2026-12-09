@@ -182,10 +182,12 @@ Deno.serve(async (req) => {
     if ((ctx.envios || 0) >= 30) return json({ erro: "LIMITE_ENVIOS" }, 429);
     let d: any; try { d = JSON.parse(String(fd.get("dados") || "{}")); } catch { return json({ erro: "Pedido inválido." }, 400); }
     const cart = ctx.cartorio || "";
-    const CARGOS = cart === "8º" ? CARGOS_8 : CARGOS_NORMAL;
+    // vacância: o Conselho Fiscal segue o Estatuto (1 presidente + 4 ou 5 conselheiros), escolhido no formulário
+    const CARGOS = VAC && d.conselho === "cons5" ? CARGOS_8 : VAC && d.conselho === "pcf" ? CARGOS_NORMAL : cart === "8º" ? CARGOS_8 : CARGOS_NORMAL;
     const erros: Record<string, string> = {};
     const err = (k: string, m: string) => { erros[k] ||= m; };
     const txt = (v: unknown, n = 200) => String(v ?? "").trim().slice(0, n);
+    if (VAC && !["pcf", "cons5"].includes(d.conselho)) err("conselho", "Informe como é o Conselho Fiscal no Estatuto.");
 
     // dados gerais
     if (txt(d.nome_estatuto).length < 8) err("nome_estatuto", "Informe o nome da escola exatamente como está no Estatuto.");

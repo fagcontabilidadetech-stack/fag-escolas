@@ -143,3 +143,107 @@ export function orientacoes(cart, d = {}, campanha = {}){
 export const DOCS = [["1_Edital_de_Convocacao", "Edital de Convocação"], ["2_Lista_de_Presenca", "Lista de Presença"], ["3_Ata_da_Assembleia", "Ata da Assembleia"],
   ["4_Termo_de_Posse", "Termo de Posse"], ["5_Requerimento_Cartorio_Ata", "Requerimento ao Cartório (Ata)"], ["6_Requerimento_Cartorio_Termo_de_Posse", "Requerimento ao Cartório (Termo de Posse)"]];
 export const conjuntoModelos = cart => cart === "8º" ? "8Cartorio" : "Normal";
+
+/* ===================== ATA de VACÂNCIA (cargos vagos por renúncia, mudança ou destituição) ===================== */
+// nome do cargo como aparece no texto da ata
+export const CARGO_ATA = { PRES: "Presidente da Diretoria Executiva", VICE: "Vice-Presidente", SECRET: "Secretário", TESOUR: "Tesoureiro",
+  VOGAL1: "1º Vogal", VOGAL2: "2º Vogal", VOGAL3: "3º Vogal", VOGAL4: "4º Vogal", VOGAL5: "5º Vogal",
+  PCF: "Presidente do Conselho Fiscal", CONS1: "1º Conselheiro", CONS2: "2º Conselheiro", CONS3: "3º Conselheiro", CONS4: "4º Conselheiro", CONS5: "5º Conselheiro" };
+const CARGO_F = { SECRET: "Secretária", TESOUR: "Tesoureira", CONS1: "1º Conselheira", CONS2: "2º Conselheira", CONS3: "3º Conselheira", CONS4: "4º Conselheira", CONS5: "5º Conselheira" };
+export const MOTIVOS = [["renuncia", "Renúncia"], ["mudanca_unidade", "Mudança de unidade de exercício"], ["mudanca_cargo", "Mudança de cargo dentro da APM"],
+  ["saida_associacao", "Não pertence mais à APM (saída do aluno ou do funcionário)"], ["falecimento", "Falecimento"], ["outro", "Outro motivo"]];
+export const DOCS_VAC = [["1_Edital_de_Convocacao", "Edital de Convocação"], ["2_Lista_de_Presenca", "Lista de Presença"], ["3_Ata_da_Assembleia", "Ata da Assembleia"],
+  ["4_Termo_de_Posse", "Termo de Posse"], ["5_Requerimento_Cartorio_Ata", "Requerimento ao Cartório (Ata)"]];
+// gestão em vigor na data da assembleia: as gestões começam em 1º de maio dos anos ímpares (2025/2027, 2027/2029…)
+export function gestaoDe(iso){
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return null;
+  let s = +m[1]; if (+m[2] < 5) s--; if (s % 2 === 0) s--;
+  return { gestao: `${s}/${s + 2}`, inicio: `${s}-05-01`, fim: `${s + 2}-04-30` };
+}
+const MOTIVO_TXT = { renuncia: "renúncia", mudanca_unidade: "mudança de unidade de exercício", mudanca_cargo: "mudança de cargo", saida_associacao: "não pertencer mais à Associação de Pais e Mestres", falecimento: "falecimento" };
+const motivoTxt = s => s.tipo === "destituicao" || s.motivo === "outro" ? t(s.motivo_txt) : (MOTIVO_TXT[s.motivo] || "");
+const lista = xs => xs.length <= 1 ? (xs[0] || "") : xs.slice(0, -1).join(", ") + " e " + xs.at(-1);
+const ART = "conforme Artigo 21 Inciso VII, combinado com o artigo 26, inciso I";
+export function pautaVacancia(saidas = []){
+  const des = saidas.filter(s => s.tipo === "destituicao").map(s => CARGO_ATA[s.cargo]), vac = saidas.filter(s => s.tipo !== "destituicao").map(s => CARGO_ATA[s.cargo]);
+  const p = [];
+  if (des.length) p.push(`à destituição, ${ART} do${des.length > 1 ? "s cargos" : " cargo"} de ${lista(des)}`);
+  if (vac.length) p.push(`${des.length ? "da" : "à"} Vacância do${vac.length > 1 ? "s cargos de" : ""} ${lista(vac)}`);
+  return p.join(" e ");
+}
+export function relacaoSaidas(saidas = []){
+  const des = saidas.filter(s => s.tipo === "destituicao"), vac = saidas.filter(s => s.tipo !== "destituicao");
+  const item = s => `${CARGO_ATA[s.cargo]}: ${up(s.nome)}, por motivo de ${motivoTxt(s)}`;
+  const p = [];
+  if (des.length) p.push(`${des.length > 1 ? "os cargos cujos ocupantes foram destituídos" : "o cargo cujo ocupante foi destituído"} conforme Estatuto Social ${ART.replace("conforme ", "")} de ${des.map(item).join("; ")}.`);
+  if (vac.length) p.push(`${des.length ? "E a vacância" : "a vacância"} d${vac.length > 1 ? "os cargos de" : "o cargo de"} ${vac.map(item).join("; ")}.`);
+  return p.join(" ");
+}
+export function conferirVacancia(d = {}, ctx = {}){
+  const e = {}, er = (f, m) => { e[f] ||= m; };
+  if (t(d.nome_estatuto).length < 8) er("nome_estatuto", "Nome da escola exatamente como no Estatuto.");
+  if (!t(d.dre)) er("dre", "Informe a DRE.");
+  for (const k of ["data_edital", "data_assembleia"]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d[k] || "")) er(k, "Informe a data.");
+  for (const k of ["hora1", "hora2"]) if (!/^\d{2}:\d{2}$/.test(d[k] || "")) er(k, "Informe o horário.");
+  if (d.data_edital && d.data_assembleia && d.data_edital >= d.data_assembleia) er("data_edital", "O edital tem que ser antes da assembleia.");
+  if (d.hora1 && d.hora2 && d.hora2 <= d.hora1) er("hora2", "A 2ª chamada é depois da 1ª.");
+  if (!["primeira", "segunda"].includes(d.chamada)) er("chamada", "Informe em qual chamada a assembleia aconteceu.");
+  const ea = d.endereco || {};
+  for (const f of ["cep", "logradouro", "numero", "bairro", "cidade", "uf"]) if (!t(ea[f])) er("endereco." + f, "Obrigatório.");
+  if (t(d.SANT_NOME).split(/\s+/).filter(Boolean).length < 2) er("SANT_NOME", "Nome completo.");
+  const cs = cargos(ctx.cart), saidas = d.saidas || [], vagos = new Set();
+  if (!saidas.length) er("saidas", "Informe pelo menos um cargo que ficou vago.");
+  saidas.forEach((s, i) => {
+    if (!cs.includes(s.cargo)) er(`saidas.${i}.cargo`, "Cargo.");
+    else if (vagos.has(s.cargo)) er(`saidas.${i}.cargo`, "Cargo repetido."); else vagos.add(s.cargo);
+    if (t(s.nome).split(/\s+/).filter(Boolean).length < 2) er(`saidas.${i}.nome`, "Nome completo de quem saiu.");
+    if (!["vacancia", "destituicao"].includes(s.tipo)) er(`saidas.${i}.tipo`, "Informe.");
+    if (s.tipo === "destituicao" ? t(s.motivo_txt).length < 5 : (!MOTIVOS.some(([k]) => k === s.motivo) || (s.motivo === "outro" && t(s.motivo_txt).length < 5))) er(`saidas.${i}.motivo`, "Informe o motivo.");
+  });
+  const vistos = {};
+  for (const c of [...vagos, "PANT"]){
+    for (const [f, m] of Object.entries(conferirPessoa(c, d.membros?.[c], { ...ctx, posse: d.data_assembleia }))) er(`${c}.${f}`, m);
+    const cpf = dig(d.membros?.[c]?.cpf);
+    if (c !== "PANT" && cpfValido(cpf)){ if (vistos[cpf]) er(`${c}.cpf`, "CPF repetido entre os eleitos."); vistos[cpf] = c; }
+  }
+  for (const c of cs) if (!vagos.has(c) && t(d.composicao?.[c]).split(/\s+/).filter(Boolean).length < 2) er(`composicao.${c}`, "Nome de quem continua no cargo.");
+  return e;
+}
+export function dadosVacancia(d, { escola = {}, cartorio = "" } = {}){
+  const g = gestaoDe(d.data_assembleia) || {}, ea = d.endereco || {}, pant = d.membros?.PANT || {}, fem = pant.sexo === "F";
+  const saidas = d.saidas || [], vagos = saidas.map(s => s.cargo);
+  const ordem = cargos(cartorio).filter(c => vagos.includes(c));
+  const cargoEleito = (c, p) => (p?.sexo === "F" && CARGO_F[c]) || CARGO_ATA[c];
+  const eleitos = ordem.map(c => { const p = d.membros?.[c] || {}, x = pessoa("X", p), f = p.sexo === "F";
+    return { CARGO: cargoEleito(c, p), NOME: x.X_NOME, PROFISSAO: x.X_PROFISSAO, NACIONALIDADE: x.X_NACIONALIDADE, ESTADO_CIVIL: x.X_ESTADO_CIVIL, CPF: x.X_CPF, RG: x.X_RG,
+      ENDERECO: x.X_ENDERECO, BAIRRO: x.X_BAIRRO, CIDADE: x.X_CIDADE, UF: x.X_UF, CEP: x.X_CEP, FILIACAO: x.X_FILIACAO, EMAIL: x.X_EMAIL, VINCULO: x.X_VINCULO,
+      PORTADOR: f ? "portadora" : "portador", DOMICILIADO: f ? "domiciliada" : "domiciliado" }; });
+  const pares = xs => { const o = []; for (let i = 0; i < xs.length; i += 2) o.push({ A_NOME: xs[i][0], A_CARGO: xs[i][1], B_NOME: xs[i + 1]?.[0] || "", B_CARGO: xs[i + 1]?.[1] || "" }); return o; };
+  const assEleitos = ordem.map(c => [up(d.membros?.[c]?.nome), `${cargoEleito(c, d.membros?.[c])} (Eleit${d.membros?.[c]?.sexo === "F" ? "a" : "o"})`]);
+  const comp = {}; for (const c of cargos(cartorio)) comp["C_" + c] = vagos.includes(c) ? up(d.membros?.[c]?.nome) : up(d.composicao?.[c]);
+  const out = {
+    NOME_ESCOLA: up(d.nome_estatuto), DRE: up(d.dre), CNPJ: escola.cnpj || "", CARTORIO: cartorio || "",
+    ENDERECO_APM: `${enderecoTxt(ea)} – ${up(ea.bairro)} - CEP ${fmtCep(ea.cep)}`,
+    DATA_ASSEMBLEIA: dataExt(d.data_assembleia), DATA_ASSEMBLEIA_NUM: dataNum(d.data_assembleia), DATA_ASSEMBLEIA_UP: dataExt(d.data_assembleia).toLocaleUpperCase("pt-BR"),
+    DATA_EDITAL: dataExt(d.data_edital), HORA1: t(d.hora1), HORA2: t(d.hora2), CHAMADA: d.chamada || "segunda", HORA_REALIZADA: t(d.chamada === "primeira" ? d.hora1 : d.hora2),
+    GESTAO: g.gestao || "", FIM_MANDATO: dataExt(g.fim), FIM_MANDATO_UP: dataExt(g.fim).toLocaleUpperCase("pt-BR"),
+    PAUTA: pautaVacancia(saidas), RELACAO_SAIDAS: relacaoSaidas(saidas), SANT_NOME: up(d.SANT_NOME),
+    PANT_A: fem ? "a" : "o", PANT_SENHORA: fem ? "Senhora" : "Senhor", PANT_SRA: fem ? "Sra." : "Sr.", PANT_PELA: fem ? "pela" : "pelo",
+    ELEITOS: eleitos, ELEITOS_ASS: pares(assEleitos),
+    ASSINATURAS: pares([[up(pant.nome), "Presidente da Diretoria Executiva"], [up(d.SANT_NOME), "Secretário(a)"], ...assEleitos]),
+    COMPOSICAO: cargos(cartorio).map(c => ({ NOME: comp["C_" + c] })),
+    ...comp, ...pessoa("PANT", pant),
+  };
+  return out;
+}
+export function orientacoesVac(cart, d = {}){
+  const o = ["Imprima os documentos, colha as assinaturas (a mesma assinatura do documento de identidade) e leve ao cartório."];
+  if (["8º", "9º"].includes(cart)) o.push(`O ${cart} Cartório confere o reconhecimento de firma do presidente no Termo de Posse: não pode ser anterior à data da posse (${dataNum(d.data_assembleia)}).`);
+  if (cart === "8º") o.push("O 8º Cartório confere as assinaturas da Lista de Presença e do Termo de Posse: cada membro deve assinar exatamente igual nos dois.");
+  if (cart === "1º" && (d.saidas || []).some(s => s.cargo === "PRES")) {
+    o.push("O 1º Cartório exige a assinatura do novo presidente na ATA, com firma reconhecida.");
+    o.push("O 1º Cartório também pede a publicação da nomeação do novo presidente no Diário Oficial.");
+  }
+  if (Object.values(d.membros || {}).some(p => p?.estrangeiro)) o.push("Membro estrangeiro: leve também a cópia autenticada do RNE (art. 117 da Lei 13.445/2017).");
+  return o;
+}

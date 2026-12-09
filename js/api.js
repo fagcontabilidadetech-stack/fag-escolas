@@ -158,6 +158,10 @@ function demoApi(){
           return { campanha: ca, cartorio: e.cartorio || null, nomeEstatuto: e.nome_estatuto || null, enderecoEstatuto: e.endereco_estatuto || null, status: x?.status || "pendente", dre: e.dre,
             dados: x?.dados || null, checagens: x?.checagens || null, anexos: x?.anexos || [], rascunho: x?.rascunho || null, rascunhoEm: x?.rascunho_em || null, obsFag: x?.obs_fag || null, enviadaEm: x?.enviada_em || null, decididoEm: x?.decidido_em || null,
             arquivos: x?.status === "aprovada" ? x.arquivos || [] : [] }; })(),
+        vacancias: T("ata_eleicoes").filter(y => y.escola_id === e.id && y.tipo === "vacancia" && y.status !== "recusada").sort((p, q) => String(q.criado_em || "").localeCompare(String(p.criado_em || "")))
+          .map(x => ({ id: x.id, status: x.status, criadoEm: x.criado_em, cartorio: e.cartorio || null, dre: e.dre, nomeEstatuto: e.nome_estatuto || null, enderecoEstatuto: e.endereco_estatuto || null,
+            dados: x.dados || null, checagens: x.checagens || null, anexos: x.anexos || [], rascunho: x.rascunho || null, rascunhoEm: x.rascunho_em || null, obsFag: x.obs_fag || null,
+            enviadaEm: x.enviada_em || null, decididoEm: x.decidido_em || null, arquivos: x.status === "aprovada" ? x.arquivos || [] : [] })),
         faq: T("faq").filter(f => f.publicado !== false).sort((p, q) => (p.ordem || 100) - (q.ordem || 100)).map(f => ({ categoria: f.categoria, pergunta: f.pergunta, resposta: f.resposta })),
         proposta: c ? { mensalidade: c.honorario, status: c.proposta_status, ata: c.ata, scan: c.scan, guia: c.guia, respNome: c.resp_nome, respCpf: c.resp_cpf, respRg: c.resp_rg,
           respCargo: c.resp_cargo, email: c.resp_email, telefone: c.resp_tel, obsEscola: c.obs_escola, obsFag: c.obs_fag, enviadaEm: c.enviada_em,
@@ -176,6 +180,13 @@ function demoApi(){
         resp_email: p.email, resp_tel: p.telefone, obs_escola: p.obsEscola, proposta_status: "enviada", enviada_em: now(), enviada_por: p.enviadaPor || "escola" });
       save(); return { ok: true };
     }
+    const demoVac = () => { const x = T("ata_eleicoes").find(y => y.id === a.id && y.escola_id === e.id && y.tipo === "vacancia"); if (!x) throw new Error("VACANCIA_NAO_ENCONTRADA"); return x; };
+    if (fn === "portal_demo_ata_rascunho" && a.tipo === "vacancia"){ const x = demoVac(); if (!["pendente", "enviada", "ajuste"].includes(x.status)) throw new Error("ATA_FECHADA");
+      x.rascunho = a.dados; x.rascunho_em = now(); save(); return { ok: true, em: x.rascunho_em }; }
+    if (fn === "portal_demo_ata" && a.tipo === "vacancia"){ const x = demoVac(); if (!["pendente", "enviada", "ajuste"].includes(x.status)) throw new Error("ATA_FECHADA");
+      const anexos = (x.anexos || []).filter(a2 => !a.rne?.[a2.cargo]).concat(Object.entries(a.rne || {}).map(([c, n]) => ({ cargo: c, nome: `RNE ${c} - ${n}`, path: `${e.id}/atas/vacancia/${x.id}/rne_${c}_${n}` })));
+      Object.assign(x, { status: "enviada", cartorio: e.cartorio || null, dados: a.dados, anexos, checagens: { cpf: {}, cep: {}, receita: false, conferido_em: now() }, enviada_em: now(), enviada_por: a.dados?.enviado_por || "escola", envios: (x.envios || 0) + 1, rascunho: null, rascunho_em: null });
+      save(); return { ok: true }; }
     if (fn === "portal_demo_ata_rascunho"){
       const ca = T("config").find(x => x.chave === "campanha_ata").valor;
       let x = T("ata_eleicoes").find(y => y.escola_id === e.id && y.tipo === "bienal" && y.ciclo === ca.ciclo);

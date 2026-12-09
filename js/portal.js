@@ -56,10 +56,10 @@ function render(){
   const d = P.d;
   const abertas = d.solicitacoes.filter(s => s.status !== "concluida").length;
   const tabs = [d.proposta && ["renovacao", d.proposta.status === "aprovada" ? `Contrato ${d.campanha.ano}` : `Renovação ${d.campanha.ano}`, d.proposta.status === "pendente" || d.proposta.status === "ajuste" ? "!" : ""],
-    ["mensalidades", "Mensalidades", d.mensalidades.length || ""], ["pendencias", "Pendências", d.pendencias.length || ""], ["solicitacoes", "Solicitações", abertas || ""], d.ata && ["ata", d.ata.status === "aprovada" ? "ATA ✔" : "ATA Bienal", ["pendente", "ajuste"].includes(d.ata.status) && d.ata.cartorio ? "!" : ""], (d.faq || []).length && ["duvidas", "Dúvidas", ""]].filter(Boolean);
+    ["mensalidades", "Mensalidades", d.mensalidades.length || ""], ["pendencias", "Pendências", d.pendencias.length || ""], ["solicitacoes", "Solicitações", abertas || ""], d.ata && ["ata", d.ata.status === "aprovada" ? "ATA ✔" : "ATA Bienal", ["pendente", "ajuste"].includes(d.ata.status) && d.ata.cartorio ? "!" : ""], (d.vacancias || []).length && ["vacancia", "ATA Vacância", d.vacancias.some(v => ["pendente", "ajuste"].includes(v.status)) ? "!" : ""], (d.faq || []).length && ["duvidas", "Dúvidas", ""]].filter(Boolean);
   $("#ptabs").innerHTML = tabs.map(([k, l, b]) => `<button class="ptab ${k === P.tab ? "on" : ""}" data-t="${k}">${l}${b !== "" ? `<span class="bd">${b}</span>` : ""}</button>`).join("");
   $$(".ptab").forEach(b => b.onclick = () => { P.tab = b.dataset.t; render(); });
-  ({ renovacao: tRenovacao, mensalidades: tMensalidades, pendencias: tPendencias, solicitacoes: tSolicitacoes, duvidas: tDuvidas, ata: tAta })[P.tab]($("#pBody"));
+  ({ renovacao: tRenovacao, mensalidades: tMensalidades, pendencias: tPendencias, solicitacoes: tSolicitacoes, duvidas: tDuvidas, ata: tAta, vacancia: tVac })[P.tab]($("#pBody"));
 }
 
 /* ---------- Dúvidas (FAQ) ---------- */
@@ -261,13 +261,18 @@ function tSolicitacoes(el){
 }
 
 /* ---------- ATA Bienal: a APM preenche, o CRM confere (CPF e CEP) e a FAG revisa ---------- */
-const A = { d: null, cpf: {}, cepOk: {}, rne: {}, erros: {}, abertos: new Set(), msgEnvio: "" };
-const RASC = () => "fag_ata_rasc_" + P.key;
+// cada formulário (Bienal e cada Vacância) tem o seu estado; A aponta para o que está na tela
+const ESTADOS_ATA = {};
+let A = { d: null, cpf: {}, cepOk: {}, rne: {}, erros: {}, abertos: new Set(), msgEnvio: "", reg: {} };
+function usarAta(form, reg){ A = (ESTADOS_ATA[form] ||= { form, d: null, cpf: {}, cepOk: {}, rne: {}, erros: {}, abertos: new Set(), msgEnvio: "" }); A.reg = reg; return A; }
+const ehVac = () => A.form && A.form !== "bienal";
+const RASC = () => "fag_ata_rasc_" + P.key + "_" + (A.form || "bienal");
+const ctxAta = () => ({ cart: A.reg.cartorio, posse: ehVac() ? (A.d?.data_assembleia || new Date().toISOString().slice(0, 10)) : A.reg.campanha?.posse, anexos: A.reg.anexos || [], novosRne: A.rne });
 const pegar = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
 const por = (o, path, v) => { const ks = path.split("."); let x = o; ks.slice(0, -1).forEach(k => x = (x[k] ??= {})); x[ks.at(-1)] = v; };
 const fmtCep = v => { const d = onlyDig(v).slice(0, 8); return d.length > 5 ? d.slice(0, 5) + "-" + d.slice(5) : d; };
 function iniciarAta(){
-  const a = P.d.ata; if (A.d && A._chave === P.key) return;
+  const a = A.reg; if (A.d && A._chave === P.key) return;
   A._chave = P.key; A.cpf = { ...(a.checagens?.cpf || {}) }; A.cepOk = {};
   let ses = null; try { ses = JSON.parse(sessionStorage.getItem(RASC())); } catch {}
   if (ses && !ses.em) ses = { em: "", d: ses };
@@ -276,10 +281,21 @@ function iniciarAta(){
   A.salvoEm = a.rascunhoEm || null; A.sujo = false;
   A.d = structuredClone(rasc || a.dados || {});
   if (!a.dados && !rasc){
-    A.d = { nome_estatuto: a.nomeEstatuto || "", dre: ATA.dreDoCrm(a.dre), endereco: a.enderecoEstatuto || {}, membros: {} };
+    A.d = { nome_estatuto: a.nomeEstatuto || "", dre: ATA.dreDoCrm(a.dre), endereco: structuredClone(a.enderecoEstatuto || {}), membros: {} };
+    if (ehVac()) Object.assign(A.d, { chamada: "segunda", saidas: [], composicao: composicaoAtual(a.cartorio) });
   }
   A.d.membros ||= {}; A.d.endereco ||= {};
-  for (const c of [...ATA.cargos(a.cartorio), "PANT"]) A.d.membros[c] ||= { doc_tipo: "rg", orgao_rg: "SSP/SP", uf: "SP", cidade: "SÃO PAULO" };
+  if (ehVac()){ A.d.saidas ||= []; A.d.composicao ||= {}; }
+  for (const c of ehVac() ? [...A.d.saidas.map(x => x.cargo).filter(Boolean), "PANT"] : [...ATA.cargos(a.cartorio), "PANT"]) A.d.membros[c] ||= novaPessoa();
+}
+const novaPessoa = () => ({ doc_tipo: "rg", orgao_rg: "SSP/SP", uf: "SP", cidade: "SÃO PAULO" });
+// composição atual da APM: a última ATA aprovada (Bienal ou Vacância)
+function composicaoAtual(cart){
+  const regs = [P.d.ata, ...(P.d.vacancias || [])].filter(r => r?.status === "aprovada" && r.dados).sort((x, y) => String(y.decididoEm || "").localeCompare(String(x.decididoEm || "")));
+  const r = regs[0]; if (!r) return {};
+  const out = {};
+  for (const c of ATA.cargos(cart)) out[c] = r.dados.composicao?.[c] && !(r.dados.saidas || []).some(x => x.cargo === c) ? r.dados.composicao[c] : (r.dados.membros?.[c]?.nome || r.dados.composicao?.[c] || "");
+  return out;
 }
 // rascunho: fica no navegador na hora e é salvo na FAG (servidor) alguns segundos depois de parar de digitar
 const salvarRascunho = (() => { let tm, tm2; return () => {
@@ -288,12 +304,12 @@ const salvarRascunho = (() => { let tm, tm2; return () => {
   clearTimeout(tm2); tm2 = setTimeout(() => salvarRascunhoServidor(), 20000);
 }; })();
 async function salvarRascunhoServidor(manual){
-  if (!A.d || !P.d?.ata || !["pendente", "enviada", "ajuste"].includes(P.d.ata.status)) return;
+  if (!A.d || !A.reg || !["pendente", "enviada", "ajuste"].includes(A.reg.status)) return;
   if (!A.sujo && !manual) return;
   try {
-    const dados = structuredClone(A.d);
-    const r = P.api.demo ? await P.api.rpc("portal_demo_ata_rascunho", { p_chave: P.key, dados }) : await P.api.fn("portal-ata", { acao: "rascunho", chave: P.key, dados });
-    A.salvoEm = r?.em || new Date().toISOString(); A.sujo = false; P.d.ata.rascunho = dados; P.d.ata.rascunhoEm = A.salvoEm; mostrarSalvo();
+    const dados = structuredClone(A.d), tipo = ehVac() ? "vacancia" : "bienal", id = A.reg.id || null;
+    const r = P.api.demo ? await P.api.rpc("portal_demo_ata_rascunho", { p_chave: P.key, dados, tipo, id }) : await P.api.fn("portal-ata", { acao: "rascunho", chave: P.key, dados, tipo, id });
+    A.salvoEm = r?.em || new Date().toISOString(); A.sujo = false; A.reg.rascunho = dados; A.reg.rascunhoEm = A.salvoEm; mostrarSalvo();
     if (manual) toast("Rascunho salvo. Você pode continuar depois, de qualquer computador.");
   } catch (e){ if (manual) toast("Não foi possível salvar agora: " + msgErro(e)); mostrarSalvo(true); }
 }
@@ -328,17 +344,17 @@ function selCpf(c){
   return `<span class="pill-cpf ${cls}">${esc(txt)}</span>${ruim && r.situacao !== "divergente" && r.situacao !== "invalido" ? `<div class="small" style="margin-top:4px">Esta pessoa não pode ser eleita enquanto o CPF não estiver regular. <a href="#" data-trocar="${c}">Trocar membro</a></div>` : ""}`;
 }
 function statusPessoa(c){
-  const ctx = { cart: P.d.ata.cartorio, posse: P.d.ata.campanha?.posse, anexos: P.d.ata.anexos || [], novosRne: A.rne };
-  const e = ATA.conferirPessoa(c, A.d.membros[c], ctx), n = Object.keys(e).length, r = A.cpf[c];
+  const e = ATA.conferirPessoa(c, A.d.membros[c], ctxAta()), n = Object.keys(e).length, r = A.cpf[c];
   if (r && (["irregular", "invalido"].includes(r.situacao) || r.nascConfere === false)) return `<span class="st bad">CPF com problema</span>`;
   return n ? `<span class="st warn">falta${n > 1 ? "m" : ""} ${n} ${n > 1 ? "campos" : "campo"}</span>` : `<span class="st ok">✔ completo</span>`;
 }
 function pessoaHTML(c){
-  const p = A.d.membros[c], b = `membros.${c}`, cart = P.d.ata.cartorio;
+  const p = A.d.membros[c] ||= novaPessoa(), b = `membros.${c}`, cart = A.reg.cartorio;
   const estados = ATA.ESTADOS.filter(([k]) => !(k === "uniao_estavel" && ATA.semUniaoEstavel(cart)));
-  const anexoAtual = (P.d.ata.anexos || []).find(a => a.cargo === c);
-  return `<details class="membro" data-p="${c}" ${A.abertos.has(c) ? "open" : ""}><summary><b>${ATA.ROTULO[c]}</b> <span class="small muted" data-nome="${c}">${esc(p.nome || "")}</span> <span data-st="${c}">${statusPessoa(c)}</span></summary>
-    ${c === "PANT" ? `<p class="small muted" style="margin:4px 0 10px">Quem preside a APM hoje: conduz a assembleia e assina o edital, a ata e o requerimento ao cartório. <a href="#" data-copiar="PRES">Foi reeleito(a)? Copiar os dados do novo presidente</a></p>` : ""}
+  const anexoAtual = (A.reg.anexos || []).find(a => a.cargo === c);
+  const titulo = c === "PANT" ? ATA.ROTULO.PANT : ehVac() ? `Eleito(a) para ${ATA.CARGO_ATA[c]}` : ATA.ROTULO[c];
+  return `<details class="membro" data-p="${c}" ${A.abertos.has(c) ? "open" : ""}><summary><b>${esc(titulo)}</b> <span class="small muted" data-nome="${c}">${esc(p.nome || "")}</span> <span data-st="${c}">${statusPessoa(c)}</span></summary>
+    ${c === "PANT" ? `<p class="small muted" style="margin:4px 0 10px">Quem preside a APM hoje: conduz a assembleia e assina o edital, a ata e o requerimento ao cartório.${ehVac() ? "" : ` <a href="#" data-copiar="PRES">Foi reeleito(a)? Copiar os dados do novo presidente</a>`}</p>` : ""}
     <div class="grid3"><div style="grid-column:span 2">${campo(b + ".nome", "Nome completo (igual ao documento) *", { max: 110 })}</div>${campo(b + ".sexo", "Sexo *", { opts: [["F", "Feminino"], ["M", "Masculino"]] })}</div>
     <div class="grid3"><div class="field"><label class="f">CPF *</label><input class="in ${A.erros[b + ".cpf"] ? "bad" : ""}" data-f="${b}.cpf" data-cpf="${c}" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" value="${esc(p.cpf || "")}">
         <div data-cpfst="${c}">${selCpf(c)}</div><div class="ferr" data-err="${b}.cpf">${esc(A.erros[b + ".cpf"] || "")}</div></div>
@@ -358,7 +374,7 @@ function pessoaHTML(c){
   </details>`;
 }
 function tAta(el){
-  iniciarAta();
+  usarAta("bienal", P.d.ata); iniciarAta();
   const a = P.d.ata, cart = a.cartorio, st = a.status, cmp = a.campanha || {};
   const fechado = st === "aprovada" || st === "recusada" || (cmp.aberto === false && st !== "ajuste");
   let topo = "";
@@ -395,6 +411,71 @@ function tAta(el){
   if (fechado) $$("#ataForm input, #ataForm select", el).forEach(i => i.disabled = true);
   ligarAta(el);
 }
+/* ---------- ATA de Vacância: liberada pela FAG quando um cargo fica vago (renúncia, mudança, destituição) ---------- */
+function tVac(el){
+  const vs = P.d.vacancias || []; if (!vs.length){ el.innerHTML = ""; return; }
+  const v = vs.find(x => x.id === P.vacId) || vs.find(x => x.status !== "aprovada") || vs[0]; P.vacId = v.id;
+  usarAta("vac_" + v.id, v); iniciarAta();
+  const cart = v.cartorio, st = v.status;
+  const escolher = vs.length > 1 ? `<div class="notice info small">Há ${vs.length} ATAs de Vacância: ${vs.map(x => `<a href="#" data-vac="${x.id}" style="${x.id === v.id ? "font-weight:700" : ""}">liberada em ${fmtDate(x.criadoEm)} (${esc(ST_ATA[x.status] || x.status)})</a>`).join(" · ")}</div>` : "";
+  const ligarEscolha = () => $$("[data-vac]", el).forEach(a => a.addEventListener("click", e => { e.preventDefault(); P.vacId = a.dataset.vac; render(); }));
+  if (st === "aprovada"){
+    const docs = v.arquivos || [];
+    el.innerHTML = `<div class="card">${escolher}<div class="notice ok"><b>✅ ATA de Vacância aprovada pela FAG em ${fmtDate(v.decididoEm)}.</b> Os documentos já estão prontos, com os dados preenchidos.</div>
+      <h2>Documentos para baixar</h2>${docs.length ? `<div class="arqs">${docs.map(x => `<a href="#" data-dl="${esc(x.path)}">⬇ ${esc(x.nome)}</a>`).join("")}</div>` : `<p class="muted">A FAG está gerando os documentos. Volte em instantes.</p>`}
+      <h3 style="margin-top:16px">Antes de levar ao cartório</h3><ul class="small" style="line-height:1.7;padding-left:20px">${ATA.orientacoesVac(cart, v.dados || {}).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+    return ligarEscolha();
+  }
+  if (!cart){ el.innerHTML = `<div class="card">${escolher}<div class="notice warn"><b>Quase lá:</b> a FAG ainda está cadastrando o cartório da sua APM. Assim que estiver pronto, o formulário aparece aqui.</div></div>`; return ligarEscolha(); }
+  const fechado = !["pendente", "enviada", "ajuste"].includes(st);
+  const msg = st === "enviada" ? `<div class="notice warn"><b>ATA enviada em ${fmtDate(v.enviadaEm)}</b> e aguardando a revisão da FAG. Se precisar corrigir algo, altere e envie de novo.</div>`
+    : st === "ajuste" ? `<div class="notice warn"><b>A FAG pediu um ajuste:</b><br>${esc(v.obsFag || "")}</div>` : "";
+  const cs = ATA.cargos(cart), saidas = A.d.saidas, vagos = saidas.map(x => x.cargo).filter(Boolean);
+  const g = ATA.gestaoDe(A.d.data_assembleia);
+  const optsCargo = cs.map(c => [c, ATA.CARGO_ATA[c]]);
+  const saidaHTML = (x, i) => `<div class="card" style="background:#fbfaf6;padding:12px;margin:8px 0">
+      <div class="grid3">${campo(`saidas.${i}.cargo`, "Cargo que ficou vago *", { opts: optsCargo, extra: `data-redraw="1"` })}<div style="grid-column:span 2">${campo(`saidas.${i}.nome`, "Nome completo de quem saiu *", { max: 110 })}</div></div>
+      <div class="grid3">${campo(`saidas.${i}.tipo`, "Como saiu *", { opts: [["vacancia", "Vacância (renúncia, mudança, saída…)"], ["destituicao", "Destituição pela assembleia"]], extra: `data-redraw="1"` })}
+        ${x.tipo === "destituicao" ? `<div style="grid-column:span 2">${campo(`saidas.${i}.motivo_txt`, "Motivo da destituição *", { max: 200, ph: "Ex.: abandono do cargo / faltas reiteradas às reuniões" })}</div>`
+          : `${campo(`saidas.${i}.motivo`, "Motivo *", { opts: ATA.MOTIVOS, extra: `data-redraw="1"` })}${x.motivo === "outro" ? campo(`saidas.${i}.motivo_txt`, "Qual motivo? *", { max: 200 }) : "<div></div>"}`}</div>
+      ${fechado ? "" : `<a href="#" data-tirar="${i}" class="small">✖ remover este cargo</a>`}</div>`;
+  el.innerHTML = `<div class="card">${escolher}${msg}<h2>ATA de Vacância</h2>
+      <p class="small muted" style="margin-top:-4px">Use quando algum membro da Diretoria ou do Conselho Fiscal sai antes do fim do mandato (renúncia, mudança, destituição). Informe quem saiu, quem foi eleito no lugar e como ficou a composição. O CPF dos eleitos é conferido na Receita Federal e o endereço pelo CEP. Depois de enviado, a FAG revisa e devolve aqui o Edital, a Lista de Presença, a Ata, o Termo de Posse e o Requerimento ao cartório.</p>
+      <div class="notice info small">Cartório: <b>${esc(cart)} Oficial de Registro</b>${g ? ` · Gestão: <b>${esc(g.gestao)}</b> · Os eleitos completam o mandato até <b>${esc(ATA.dataNum(g.fim))}</b>` : ""}</div></div>
+    <div class="card" id="ataForm"><h3>1. Dados da APM</h3>
+      ${campo("nome_estatuto", "Nome da escola EXATAMENTE como está no Estatuto (1ª linha do art. 1º) *", { max: 200, dica: "Sem abreviar. Não use o nome curto do dia a dia: o cartório recusa." })}
+      ${campo("dre", "DRE *", { opts: ATA.DRES.map(x => [x, x]) })}
+      <label class="f" style="margin-top:6px">Endereço da sede da APM</label>${blocoEndereco("endereco")}
+      <h3 style="margin-top:18px">2. Assembleia</h3>
+      <div class="grid2">${campo("data_edital", "Data do Edital de Convocação *", { tipo: "date" })}${campo("data_assembleia", "Data da assembleia *", { tipo: "date", extra: `data-redraw="1"` })}</div>
+      <div class="grid3">${campo("hora1", "1ª chamada *", { tipo: "time" })}${campo("hora2", "2ª chamada *", { tipo: "time" })}${campo("chamada", "A assembleia começou na *", { opts: [["primeira", "1ª chamada"], ["segunda", "2ª chamada"]] })}</div>
+      ${campo("SANT_NOME", "Secretário(a) que registra a ata *", { max: 110 })}
+      <h3 style="margin-top:18px">3. Cargos que ficaram vagos</h3><div class="ferr" data-err="saidas">${esc(A.erros.saidas || "")}</div>
+      ${saidas.map(saidaHTML).join("")}${fechado ? "" : `<button class="btn sec" id="btSaida" type="button">+ Adicionar cargo vago</button>`}
+      <h3 style="margin-top:18px">4. Presidente que conduz a assembleia</h3>${pessoaHTML("PANT")}
+      <h3 style="margin-top:18px">5. Eleitos para os cargos vagos</h3>
+      ${vagos.length ? cs.filter(c => vagos.includes(c)).map(pessoaHTML).join("") : `<p class="small muted">Informe acima os cargos que ficaram vagos.</p>`}
+      <h3 style="margin-top:18px">6. Composição da APM depois da eleição</h3>
+      <p class="small muted" style="margin-top:-4px">Confira quem continua em cada cargo. Os cargos vagos ficam com os eleitos acima.</p>
+      ${cs.map(c => vagos.includes(c) ? `<div class="field"><label class="f">${esc(ATA.CARGO_ATA[c])}</label><input class="in" disabled value="${esc(A.d.membros[c]?.nome ? A.d.membros[c].nome + " (eleito)" : "— será o eleito acima —")}"></div>`
+        : campo(`composicao.${c}`, esc(ATA.CARGO_ATA[c]) + " *", { max: 110 })).join("")}
+    </div>
+    <div class="card">${fechado ? "" : `<label class="f">Quem está preenchendo</label><input class="in" id="ataQuem" maxlength="110" placeholder="Seu nome" value="${esc(A.d.enviado_por || "")}" style="margin-bottom:10px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn big ok" id="btAta">${st === "pendente" ? "Enviar ATA de Vacância para a FAG" : "Reenviar ATA de Vacância"}</button><button class="btn big sec" id="btRasc">💾 Salvar rascunho</button></div>`}
+      <div class="err" id="ataErr">${esc(A.msgEnvio)}</div><p class="small muted" style="margin:8px 0 0" id="ataSalvo"></p>
+      <p class="small muted" style="margin:4px 0 0">Não terminou? Salve o rascunho e continue depois, até de outro computador, com a mesma chave.</p></div>`;
+  if (fechado) $$("#ataForm input, #ataForm select", el).forEach(i => i.disabled = true);
+  ligarEscolha(); ligarAta(el);
+  const form = $("#ataForm", el);
+  $("#btSaida", el)?.addEventListener("click", () => { A.d.saidas.push({ tipo: "vacancia" }); salvarRascunho(); render(); });
+  form.addEventListener("click", e => { const a = e.target.closest("[data-tirar]"); if (!a) return; e.preventDefault();
+    const [x] = A.d.saidas.splice(+a.dataset.tirar, 1); if (x?.cargo && !A.d.saidas.some(y => y.cargo === x.cargo)){ delete A.d.membros[x.cargo]; delete A.cpf[x.cargo]; }
+    A.erros = {}; salvarRascunho(); render(); });
+  form.addEventListener("change", e => { const i = e.target.closest("[data-redraw]"); if (!i) return;
+    if (/^saidas\.\d+\.cargo$/.test(i.dataset.f) && i.value){ A.d.membros[i.value] ||= novaPessoa(); A.abertos.add(i.value); }
+    render(); });
+}
+const ST_ATA = { pendente: "a preencher", enviada: "enviada", ajuste: "ajuste pedido", aprovada: "aprovada", recusada: "recusada" };
 function atualizarStatus(c){ const s = document.querySelector(`[data-st="${c}"]`); if (s) s.innerHTML = statusPessoa(c); const n = document.querySelector(`[data-nome="${c}"]`); if (n) n.textContent = A.d.membros[c]?.nome || ""; }
 function redesenharPessoa(c){ const old = document.querySelector(`details[data-p="${c}"]`); if (!old) return; old.outerHTML = pessoaHTML(c); }
 async function buscarCepAta(base){
@@ -402,7 +483,7 @@ async function buscarCepAta(base){
   if (cep.length !== 8) return;
   const err = document.querySelector(`[data-err="${b}cep"]`); if (err) err.textContent = "Buscando o CEP…";
   try {
-    const r = P.api.demo ? demoCep(cep) : await P.api.fn("portal-ata", { acao: "cep", chave: P.key, cep });
+    const r = P.api.demo ? demoCep(cep) : await P.api.fn("portal-ata", { acao: "cep", chave: P.key, cep, tipo: ehVac() ? "vacancia" : "bienal", id: A.reg.id || null });
     if (r.erro) throw new Error(r.erro === "CEP_NAO_ENCONTRADO" ? "CEP não encontrado. Confira o número." : "Não foi possível consultar o CEP agora.");
     for (const [k, v] of [["logradouro", r.logradouro], ["bairro", r.bairro], ["cidade", r.cidade], ["uf", r.uf]]){
       if (v){ por(A.d, b + k, v); A.cepOk[b + k] = true; } else delete A.cepOk[b + k];
@@ -423,14 +504,14 @@ async function checarCpf(c){
   else if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) A.cpf[c] = { k, situacao: "sem_nascimento", descricao: "Informe a data de nascimento para consultar o CPF na Receita." };
   else {
     if (box) box.innerHTML = `<span class="small muted">⏳ Consultando a Receita Federal…</span>`;
-    try { A.cpf[c] = { k, ...(P.api.demo ? demoCpf(cpf, nasc) : await P.api.fn("portal-ata", { acao: "cpf", chave: P.key, cpf, nascimento: nasc, nome: p.nome || "" })) }; }
+    try { A.cpf[c] = { k, ...(P.api.demo ? demoCpf(cpf, nasc) : await P.api.fn("portal-ata", { acao: "cpf", chave: P.key, cpf, nascimento: nasc, nome: p.nome || "", tipo: ehVac() ? "vacancia" : "bienal", id: A.reg.id || null })) }; }
     catch { A.cpf[c] = { k, situacao: "indisponivel", descricao: "Não foi possível consultar a Receita agora. Tente de novo em instantes." }; }
   }
   if (box) box.innerHTML = selCpf(c); atualizarStatus(c);
 }
 function trocarMembro(c){
-  if (!confirm(`Apagar os dados de ${ATA.ROTULO[c]} para informar outra pessoa?`)) return;
-  A.d.membros[c] = { doc_tipo: "rg", orgao_rg: "SSP/SP", uf: "SP", cidade: "SÃO PAULO" }; delete A.cpf[c]; delete A.rne[c];
+  if (!confirm(`Apagar os dados de ${c === "PANT" ? "quem preside a APM" : ATA.CARGO_ATA[c]} para informar outra pessoa?`)) return;
+  A.d.membros[c] = novaPessoa(); delete A.cpf[c]; delete A.rne[c];
   Object.keys(A.erros).forEach(k => k.startsWith(`membros.${c}.`) && delete A.erros[k]);
   A.abertos.add(c); redesenharPessoa(c); salvarRascunho();
 }
@@ -469,10 +550,10 @@ function ligarAta(el){
   mostrarSalvo();
 }
 async function enviarAta(){
-  const a = P.d.ata, ctx = { cart: a.cartorio, posse: a.campanha?.posse, anexos: a.anexos || [], novosRne: A.rne };
+  const a = A.reg, ctx = ctxAta(), vac = ehVac();
   A.d.enviado_por = $("#ataQuem")?.value.trim() || (P.staff ? "FAG – " + P.staff.nome : "");
-  A.erros = ATA.conferirAta(A.d, ctx);
-  for (const c of [...ATA.cargos(a.cartorio), "PANT"]){ const r = A.cpf[c];
+  A.erros = vac ? ATA.conferirVacancia(A.d, ctx) : ATA.conferirAta(A.d, ctx);
+  for (const c of vac ? [...(A.d.saidas || []).map(x => x.cargo), "PANT"] : [...ATA.cargos(a.cartorio), "PANT"]){ const r = A.cpf[c];
     if (r && ["irregular", "invalido"].includes(r.situacao)) A.erros[`membros.${c}.cpf`] = r.descricao;
     if (r?.situacao === "divergente") A.erros[`membros.${c}.nascimento`] = r.descricao; }
   const ajustar = e => { const out = {}; for (const [k, m] of Object.entries(e)) out[/^(PRES|VICE|SECRET|TESOUR|VOGAL\d|PCF|CONS\d|PANT)\./.test(k) ? "membros." + k : k] = m; return out; };
@@ -481,14 +562,16 @@ async function enviarAta(){
   if (n){ A.msgEnvio = `Há ${n} ${n > 1 ? "itens" : "item"} para corrigir (marcados em vermelho). O envio fica bloqueado até tudo estar certo.`; return mostrarErrosAta(); }
   const bt = $("#btAta"); bt.disabled = true; bt.textContent = "Conferindo CPF e endereços…"; A.msgEnvio = "";
   try {
-    if (P.api.demo) await P.api.rpc("portal_demo_ata", { p_chave: P.key, dados: A.d, rne: Object.fromEntries(Object.entries(A.rne).map(([c, f]) => [c, f.name])) });
+    if (vac) A.d.membros = Object.fromEntries(Object.entries(A.d.membros).filter(([c]) => c === "PANT" || A.d.saidas.some(x => x.cargo === c)));
+    if (P.api.demo) await P.api.rpc("portal_demo_ata", { p_chave: P.key, dados: A.d, tipo: vac ? "vacancia" : "bienal", id: a.id || null, rne: Object.fromEntries(Object.entries(A.rne).map(([c, f]) => [c, f.name])) });
     else {
       const fd = new FormData(); fd.append("acao", "enviar"); fd.append("chave", P.key); fd.append("dados", JSON.stringify(A.d));
+      if (vac){ fd.append("tipo", "vacancia"); fd.append("id", a.id); }
       for (const [c, f] of Object.entries(A.rne)) fd.append("rne_" + c, f, f.name);
       await P.api.fn("portal-ata", fd);
     }
     try { sessionStorage.removeItem(RASC()); } catch {}
-    A.rne = {}; A.d = null; A.sujo = false; toast("ATA enviada para a FAG!"); await carregar(); window.scrollTo({ top: 0, behavior: "smooth" });
+    A.rne = {}; A.d = null; A.sujo = false; toast(vac ? "ATA de Vacância enviada para a FAG!" : "ATA enviada para a FAG!"); await carregar(); window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (e){
     const srv = e.dados?.erros;
     if (srv){ A.erros = ajustar(srv); if (e.dados.checagens?.cpf) Object.assign(A.cpf, e.dados.checagens.cpf); A.msgEnvio = "A conferência encontrou problemas (marcados em vermelho). Corrija e envie de novo."; return mostrarErrosAta(); }

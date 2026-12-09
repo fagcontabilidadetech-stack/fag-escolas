@@ -139,8 +139,10 @@ Deno.serve(async (req) => {
   const url = Deno.env.get("SUPABASE_URL")!;
   const pub = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false } });
   const adm = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-  const contexto = async (chave: string) => {
-    const { data, error } = await pub.rpc("portal_ata_contexto", { p_chave: String(chave || "") });
+  const contexto = async (chave: string, tipo = "bienal", id: string | null = null) => {
+    const vac = tipo === "vacancia";
+    if (vac && !/^[0-9a-f-]{36}$/i.test(String(id || ""))) return { erro: "VACANCIA_NAO_ENCONTRADA" };
+    const { data, error } = await pub.rpc("portal_ata_contexto", { p_chave: String(chave || ""), p_tipo: vac ? "vacancia" : "bienal", p_id: vac ? id : null });
     if (error) return { erro: String(error.message || "").includes("MUITAS_TENTATIVAS") ? "MUITAS_TENTATIVAS" : "CHAVE_INVALIDA" };
     return data?.ok ? data : { erro: data?.erro || "CHAVE_INVALIDA" };
   };
@@ -148,7 +150,7 @@ Deno.serve(async (req) => {
     const ct = req.headers.get("content-type") || "";
     if (ct.includes("application/json")) {
       const b = await req.json();
-      const ctx: any = await contexto(b.chave); if (ctx.erro) return json({ erro: ctx.erro }, 403);
+      const ctx: any = await contexto(b.chave, b.tipo, b.id); if (ctx.erro) return json({ erro: ctx.erro }, 403);
       if (b.acao === "cep") { const c = await buscarCep(b.cep); return json(c); }
       if (b.acao === "cpf") {
         const cpf = dig(b.cpf); if (!cpfValido(cpf)) return json({ situacao: "invalido", descricao: "CPF inválido (os dígitos não conferem). Confira o número." });
@@ -158,6 +160,7 @@ Deno.serve(async (req) => {
         if (!["pendente", "enviada", "ajuste"].includes(ctx.status)) return json({ erro: "ATA_FECHADA" }, 409);
         const txtd = JSON.stringify(b.dados || {}); if (txtd.length > 300000) return json({ erro: "RASCUNHO_GRANDE" }, 413);
         const agora = new Date().toISOString(), camp = ctx.campanha || {};
+        if (ctx.tipo === "vacancia" && !ctx.id) return json({ erro: "VACANCIA_NAO_ENCONTRADA" }, 404);
         const { error } = ctx.id
           ? await adm.from("ata_eleicoes").update({ rascunho: b.dados || {}, rascunho_em: agora }).eq("id", ctx.id)
           : await adm.from("ata_eleicoes").insert({ escola_id: ctx.escola_id, tipo: "bienal", ciclo: camp.ciclo, status: "pendente", cartorio: ctx.cartorio || null, rascunho: b.dados || {}, rascunho_em: agora });
@@ -170,10 +173,10 @@ Deno.serve(async (req) => {
     // ---------- envio da ATA (FormData: chave, dados (JSON), arquivos rne_<CARGO>) ----------
     const fd = await req.formData();
     if (fd.get("acao") !== "enviar") return json({ erro: "Pedido inválido." }, 400);
-    const ctx: any = await contexto(String(fd.get("chave") || "")); if (ctx.erro) return json({ erro: ctx.erro }, 403);
-    const camp = ctx.campanha || {};
+    const ctx: any = await contexto(String(fd.get("chave") || ""), String(fd.get("tipo") || "bienal"), String(fd.get("id") || "") || null); if (ctx.erro) return json({ erro: ctx.erro }, 403);
+    const camp = ctx.campanha || {}, VAC = ctx.tipo === "vacancia";
     if (!["pendente", "enviada", "ajuste"].includes(ctx.status)) return json({ erro: "ATA_FECHADA" }, 409);
-    if (camp.aberto === false && ctx.status !== "ajuste") return json({ erro: "CAMPANHA_ENCERRADA" }, 409);
+    if (!VAC && camp.aberto === false && ctx.status !== "ajuste") return json({ erro: "CAMPANHA_ENCERRADA" }, 409);
     if ((ctx.envios || 0) >= 30) return json({ erro: "LIMITE_ENVIOS" }, 429);
     let d: any; try { d = JSON.parse(String(fd.get("dados") || "{}")); } catch { return json({ erro: "Pedido inválido." }, 400); }
     const cart = ctx.cartorio || "";
@@ -188,7 +191,8 @@ Deno.serve(async (req) => {
     for (const k of ["data_assembleia", "data_edital"]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d[k] || "")) err(k, "Informe a data.");
     for (const k of ["hora1", "hora2"]) if (!/^\d{2}:\d{2}$/.test(d[k] || "")) err(k, "Informe o horário.");
     if (d.data_edital && d.data_assembleia && d.data_edital >= d.data_assembleia) err("data_edital", "O edital tem que ser antes da assembleia.");
-    if (d.data_assembleia && camp.posse && d.data_assembleia >= camp.posse) err("data_assembleia", "A assembleia tem que ser antes da posse.");
+    if (!VAC && d.data_assembleia && camp.posse && d.data_assembleia >= camp.posse) err("data_assembleia", "A assembleia tem que ser antes da posse.");
+    if (VAC && !["primeira", "segunda"].includes(d.chamada)) err("chamada", "Informe em qual chamada a assembleia aconteceu.");
     if (d.hora1 && d.hora2 && d.hora2 <= d.hora1) err("hora2", "A 2ª chamada tem que ser depois da 1ª.");
     const ea = d.endereco || {};
     for (const k of ["cep", "logradouro", "numero", "bairro", "cidade", "uf"]) if (!txt(ea[k])) err("endereco." + k, "Campo obrigatório.");
@@ -196,11 +200,25 @@ Deno.serve(async (req) => {
     if (txt(ea.cep)) { const r = await conferirEndereco(ea); checagens.cep.APM = r; if (!r.ok) err("endereco.cep", r.erro!); }
     if (txt(d.SANT_NOME).length < 5) err("SANT_NOME", "Informe o nome completo.");
 
-    // pessoas: membros eleitos + presidente que sai (PANT)
-    const pessoas = [...CARGOS, "PANT"];
+    // pessoas: membros eleitos + presidente que conduz (PANT). Na vacância, só os eleitos para os cargos vagos.
+    let pessoas = [...CARGOS, "PANT"];
+    if (VAC) {
+      const saidas: any[] = Array.isArray(d.saidas) ? d.saidas : [], vagos = new Set<string>();
+      if (!saidas.length) err("saidas", "Informe pelo menos um cargo que ficou vago.");
+      saidas.forEach((x, i) => {
+        if (!CARGOS.includes(x?.cargo)) err(`saidas.${i}.cargo`, "Cargo."); else if (vagos.has(x.cargo)) err(`saidas.${i}.cargo`, "Cargo repetido."); else vagos.add(x.cargo);
+        if (txt(x?.nome).split(" ").filter(Boolean).length < 2) err(`saidas.${i}.nome`, "Nome completo de quem saiu.");
+        if (!["vacancia", "destituicao"].includes(x?.tipo)) err(`saidas.${i}.tipo`, "Informe.");
+        const livre = x?.tipo === "destituicao" || x?.motivo === "outro";
+        if (livre ? txt(x?.motivo_txt).length < 5 : !["renuncia", "mudanca_unidade", "mudanca_cargo", "saida_associacao", "falecimento"].includes(x?.motivo)) err(`saidas.${i}.motivo`, "Informe o motivo.");
+      });
+      for (const c of CARGOS) if (!vagos.has(c) && txt(d.composicao?.[c]).split(" ").filter(Boolean).length < 2) err(`composicao.${c}`, "Nome de quem continua no cargo.");
+      pessoas = [...CARGOS.filter(c => vagos.has(c)), "PANT"];
+    }
     const cpfs = new Map<string, string>();
     const anexosNovos: { cargo: string; file: File }[] = [];
-    const ref = camp.posse || new Date().toISOString().slice(0, 10);
+    const ref = (VAC ? d.data_assembleia : camp.posse) || new Date().toISOString().slice(0, 10);
+    const pasta = VAC ? `vacancia/${ctx.id}` : camp.ciclo;
     for (const c of pessoas) {
       const p = d.membros?.[c] || {};
       const k = (f: string) => `${c}.${f}`;
@@ -246,17 +264,18 @@ Deno.serve(async (req) => {
     const ts = Date.now(), anexos = [...(ctx.anexos || [])];
     for (const a of anexosNovos) {
       const ext = (a.file.name.split(".").pop() || "").toLowerCase();
-      const path = `${ctx.escola_id}/atas/${camp.ciclo}/rne_${a.cargo}_${ts}_${seguro(a.file.name)}`;
+      const path = `${ctx.escola_id}/atas/${pasta}/rne_${a.cargo}_${ts}_${seguro(a.file.name)}`;
       const up = await adm.storage.from("arquivos").upload(path, new Uint8Array(await a.file.arrayBuffer()), { contentType: TIPOS[ext], upsert: false });
       if (up.error) return json({ erro: "FALHA_ENVIO" }, 500);
       for (let i = anexos.length - 1; i >= 0; i--) if (anexos[i].cargo === a.cargo) anexos.splice(i, 1);
       anexos.push({ cargo: a.cargo, nome: `RNE ${a.cargo} - ${a.file.name}`.slice(0, 150), path });
-      await adm.from("escola_arquivos").insert({ escola_id: ctx.escola_id, categoria: "ATA", ano: +String(camp.ciclo).slice(0, 4) || null, descricao: `RNE (${a.cargo}) – ATA Bienal ${camp.ciclo}`,
+      await adm.from("escola_arquivos").insert({ escola_id: ctx.escola_id, categoria: "ATA", ano: VAC ? new Date().getFullYear() : (+String(camp.ciclo).slice(0, 4) || null), descricao: `RNE (${a.cargo}) – ${VAC ? "ATA de Vacância" : "ATA Bienal " + camp.ciclo}`,
         nome: a.file.name.slice(0, 150), path, tipo: TIPOS[ext], tamanho: a.file.size, enviado_por: "Escola (portal)" });
     }
-    const row = { escola_id: ctx.escola_id, tipo: "bienal", ciclo: camp.ciclo, status: "enviada", cartorio: cart || null, dados: d, checagens, anexos,
-      enviada_em: new Date().toISOString(), enviada_por: txt(d.enviado_por, 120) || "escola", envios: (ctx.envios || 0) + 1 };
-    const { error: e3 } = await adm.from("ata_eleicoes").upsert({ ...row, rascunho: null, rascunho_em: null }, { onConflict: "escola_id,tipo,ciclo" });
+    const row = { escola_id: ctx.escola_id, tipo: VAC ? "vacancia" : "bienal", ciclo: VAC ? ctx.ciclo : camp.ciclo, status: "enviada", cartorio: cart || null, dados: d, checagens, anexos,
+      enviada_em: new Date().toISOString(), enviada_por: txt(d.enviado_por, 120) || "escola", envios: (ctx.envios || 0) + 1, rascunho: null, rascunho_em: null };
+    const { error: e3 } = VAC ? await adm.from("ata_eleicoes").update(row).eq("id", ctx.id)
+      : await adm.from("ata_eleicoes").upsert(row, { onConflict: "escola_id,tipo,ciclo" });
     if (e3) return json({ erro: "FALHA_GRAVAR" }, 500);
     return json({ ok: true, checagens });
   } catch (e) {

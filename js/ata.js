@@ -38,7 +38,7 @@ const t = v => String(v ?? "").trim();
 
 export function conferirPessoa(c, p = {}, { cart, posse, anexos = [], novosRne = {} } = {}){
   const e = {}, er = (f, m) => { e[f] ||= m; };
-  if (t(p.nome).split(/\s+/).filter(Boolean).length < 2) er("nome", "Nome completo.");
+  if (t(p.nome).split(/\s+/).filter(Boolean).length < 2) er("nome", "O nome vem da Receita Federal: informe o CPF e a data de nascimento.");
   if (!cpfValido(p.cpf)) er("cpf", "CPF inválido.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.nascimento || "")) er("nascimento", "Data de nascimento.");
   else if (idade(p.nascimento, posse || new Date().toISOString().slice(0, 10)) < 18) er("nascimento", "Precisa ser maior de idade.");

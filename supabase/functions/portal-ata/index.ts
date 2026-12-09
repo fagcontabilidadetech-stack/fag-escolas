@@ -98,7 +98,8 @@ async function consultarReceita(adm: any, cpf: string, nascIso: string, escolaId
   if (!m) return { situacao: "sem_nascimento", descricao: "Informe a data de nascimento para consultar o CPF." };
   const nasc = `${m[3]}${m[2]}${m[1]}`, chave = await sha(cpf + ":" + nasc);
   const { data: c } = await adm.from("ata_cpf_cache").select("resultado, quando").eq("chave", chave).maybeSingle();
-  if (c && Date.now() - new Date(c.quando).getTime() < 30 * 86400000) return { ...c.resultado, cache: true };
+  // (resultado "regular" antigo, sem o nome, é consultado de novo para trazer o nome da Receita)
+  if (c && Date.now() - new Date(c.quando).getTime() < 30 * 86400000 && !(c.resultado?.situacao === "regular" && !c.resultado?.nome)) return { ...c.resultado, cache: true };
   const { count } = await adm.from("ata_cpf_log").select("*", { count: "exact", head: true }).eq("escola_id", escolaId).gte("quando", new Date(Date.now() - 86400000).toISOString());
   if ((count || 0) >= 120) return { situacao: "indisponivel", descricao: "Limite diário de consultas atingido. Tente amanhã ou fale com a FAG." };
   let res: any;
@@ -113,7 +114,7 @@ async function consultarReceita(adm: any, cpf: string, nascIso: string, escolaId
     else if (r.status === 400) res = { situacao: "invalido", descricao: j?.erro === "DATA_NASCIMENTO_INVALIDA" ? "Data de nascimento inválida." : "CPF inválido." };
     else if (r.status === 200 || r.status === 206) {
       const cod = String(j?.situacao?.codigo ?? "");
-      res = cod === "0" ? { situacao: "regular", descricao: "Regular", nomeHash: await sha(norm(j?.nome || "")) }
+      res = cod === "0" ? { situacao: "regular", descricao: "Regular", nome: String(j?.nome || "").trim().toUpperCase() }
         : { situacao: "irregular", codigo: cod, descricao: `CPF com situação "${j?.situacao?.descricao || cod}" na Receita Federal. ${MOTIVO[cod] || "Troque o membro ou peça para regularizar."}` };
     } else throw new Error("Serpro " + r.status);
   } catch (e) {
@@ -122,10 +123,11 @@ async function consultarReceita(adm: any, cpf: string, nascIso: string, escolaId
   await adm.from("ata_cpf_cache").upsert({ chave, resultado: res, quando: new Date().toISOString() });
   return res;
 }
-// devolve para a tela só o necessário (nunca o nome que está na Receita)
-async function resumoCpf(r: any, nome: string) {
+// devolve para a tela a situação e, só com CPF + data de nascimento conferidos e CPF regular, o nome como está na Receita
+// (o nome do membro nos documentos é sempre o da Receita: a escola não digita o nome)
+async function resumoCpf(r: any, _nome?: string) {
   const out: any = { situacao: r.situacao, descricao: r.descricao };
-  if (r.nomeHash && nome) out.nomeConfere = (await sha(norm(nome))) === r.nomeHash;
+  if (r.situacao === "regular" && r.nome) out.nome = r.nome;
   return out;
 }
 
@@ -222,7 +224,6 @@ Deno.serve(async (req) => {
     for (const c of pessoas) {
       const p = d.membros?.[c] || {};
       const k = (f: string) => `${c}.${f}`;
-      if (txt(p.nome).split(" ").filter(Boolean).length < 2) err(k("nome"), "Nome completo.");
       const cpf = dig(p.cpf);
       if (!cpfValido(cpf)) err(k("cpf"), "CPF inválido.");
       else if (c !== "PANT") { if (cpfs.has(cpf)) err(k("cpf"), `CPF repetido (já usado em ${cpfs.get(cpf)}).`); cpfs.set(cpf, c); }
@@ -253,10 +254,13 @@ Deno.serve(async (req) => {
       // CPF na Receita (reaproveita a consulta feita durante o preenchimento)
       if (cpfValido(cpf) && /^\d{4}-\d{2}-\d{2}$/.test(p.nascimento || "")) {
         const r: any = await consultarReceita(adm, cpf, p.nascimento, ctx.escola_id);
-        checagens.cpf[c] = await resumoCpf(r, p.nome);
+        checagens.cpf[c] = await resumoCpf(r);
         if (r.situacao === "irregular" || r.situacao === "invalido") err(k("cpf"), r.descricao);
         else if (r.situacao === "divergente") err(k("nascimento"), r.descricao);
+        else if (r.situacao === "regular" && r.nome) p.nome = r.nome;   // grava sempre o nome da Receita
+        else if (r.situacao === "indisponivel") err(k("cpf"), r.descricao);
       }
+      if (txt(p.nome).split(" ").filter(Boolean).length < 2) err(k("nome"), "O nome vem da Receita Federal: informe o CPF e a data de nascimento.");
     }
     if (Object.keys(erros).length) return json({ erro: "DADOS_INVALIDOS", erros, checagens }, 422);
 

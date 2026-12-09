@@ -1,7 +1,7 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
-import { getApi } from "./api.js?v=20261209c";
-import * as ATA from "./ata.js?v=20261209c";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261209c";
+import { getApi } from "./api.js?v=20261209d";
+import * as ATA from "./ata.js?v=20261209d";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261209d";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
 const SERV = {
@@ -338,10 +338,18 @@ function selCpf(c){
   const r = A.cpf[c]; if (!r) return `<span class="small muted">A situação do CPF é consultada na Receita quando CPF e data de nascimento estiverem preenchidos.</span>`;
   const ruim = ["irregular", "invalido", "divergente"].includes(r.situacao);
   const cls = r.situacao === "regular" ? "ok" : ruim ? "bad" : "warn";
-  const txt = r.situacao === "regular" ? "✔ CPF regular na Receita Federal" + (r.nomeConfere === false ? " (confira se o nome está igual ao documento)" : "")
+  const txt = r.situacao === "regular" ? "✔ CPF regular na Receita Federal"
     : r.situacao === "nao_verificado" ? "✔ CPF válido (a situação na Receita será conferida pela FAG)"
     : ["indisponivel", "sem_nascimento"].includes(r.situacao) ? "ⓘ " + r.descricao : "✖ " + (r.descricao || "CPF irregular");
   return `<span class="pill-cpf ${cls}">${esc(txt)}</span>${ruim && r.situacao !== "divergente" && r.situacao !== "invalido" ? `<div class="small" style="margin-top:4px">Esta pessoa não pode ser eleita enquanto o CPF não estiver regular. <a href="#" data-trocar="${c}">Trocar membro</a></div>` : ""}`;
+}
+// o nome só pode ser digitado se a consulta à Receita não estiver ligada (situação "não verificado")
+const nomeLivre = c => A.cpf[c]?.situacao === "nao_verificado";
+function nomeDaReceita(c){
+  const r = A.cpf[c], p = A.d.membros[c]; if (!p) return;
+  if (r?.situacao === "regular" && r.nome) p.nome = r.nome; else if (!nomeLivre(c)) p.nome = "";
+  const i = document.querySelector(`[data-nomerf="${c}"]`); if (i) i.value = p.nome || "";
+  const n = document.querySelector(`[data-nome="${c}"]`); if (n) n.textContent = p.nome || "";
 }
 function statusPessoa(c){
   const e = ATA.conferirPessoa(c, A.d.membros[c], ctxAta()), n = Object.keys(e).length, r = A.cpf[c];
@@ -355,11 +363,15 @@ function pessoaHTML(c){
   const titulo = c === "PANT" ? ATA.ROTULO.PANT : ehVac() ? `Eleito(a) para ${ATA.CARGO_ATA[c]}` : ATA.ROTULO[c];
   return `<details class="membro" data-p="${c}" ${A.abertos.has(c) ? "open" : ""}><summary><b>${esc(titulo)}</b> <span class="small muted" data-nome="${c}">${esc(p.nome || "")}</span> <span data-st="${c}">${statusPessoa(c)}</span></summary>
     ${c === "PANT" ? `<p class="small muted" style="margin:4px 0 10px">Quem preside a APM hoje: conduz a assembleia e assina o edital, a ata e o requerimento ao cartório.${ehVac() ? "" : ` <a href="#" data-copiar="PRES">Foi reeleito(a)? Copiar os dados do novo presidente</a>`}</p>` : ""}
-    <div class="grid3"><div style="grid-column:span 2">${campo(b + ".nome", "Nome completo (igual ao documento) *", { max: 110 })}</div>${campo(b + ".sexo", "Sexo *", { opts: [["F", "Feminino"], ["M", "Masculino"]] })}</div>
     <div class="grid3"><div class="field"><label class="f">CPF *</label><input class="in ${A.erros[b + ".cpf"] ? "bad" : ""}" data-f="${b}.cpf" data-cpf="${c}" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" value="${esc(p.cpf || "")}">
         <div data-cpfst="${c}">${selCpf(c)}</div><div class="ferr" data-err="${b}.cpf">${esc(A.erros[b + ".cpf"] || "")}</div></div>
       ${campo(b + ".nascimento", "Data de nascimento *", { tipo: "date" })}
-      ${campo(b + ".doc_tipo", "Documento de identidade *", { opts: [["rg", "RG (modelo antigo)"], ["cin", "Nova identidade (CIN) – número é o CPF"]], extra: `data-rerender="${c}"` })}</div>
+      ${campo(b + ".sexo", "Sexo *", { opts: [["F", "Feminino"], ["M", "Masculino"]] })}</div>
+    <div class="field"><label class="f">Nome completo (vem da Receita Federal)</label>${nomeLivre(c)
+        ? `<input class="in ${A.erros[b + ".nome"] ? "bad" : ""}" data-f="${b}.nome" maxlength="110" value="${esc(p.nome || "")}" autocomplete="off">`
+        : `<input class="in ${A.erros[b + ".nome"] ? "bad" : ""}" data-nomerf="${c}" readonly tabindex="-1" style="background:#f6f3e8" placeholder="Preenchido pela Receita depois do CPF e da data de nascimento" value="${esc(p.nome || "")}">`}
+      <div class="small muted">O nome sai igual ao cadastro da Receita (ex.: se ainda consta o nome de solteira, é esse que vai nos documentos).</div><div class="ferr" data-err="${b}.nome">${esc(A.erros[b + ".nome"] || "")}</div></div>
+    <div class="grid3">${campo(b + ".doc_tipo", "Documento de identidade *", { opts: [["rg", "RG (modelo antigo)"], ["cin", "Nova identidade (CIN) – número é o CPF"]], extra: `data-rerender="${c}"` })}<div></div><div></div></div>
     ${p.doc_tipo === "rg" ? `<div class="grid3">${campo(b + ".rg", "Número do RG *", { ph: "00.000.000-0", max: 20, extra: `data-rg="1"` })}${campo(b + ".orgao_rg", "Órgão emissor *", { ph: "SSP/SP", max: 12 })}<div></div></div>`
       : `<p class="small muted" style="margin:-4px 0 10px">Na ata vai sair: <b>RG-CPF: ${esc(fmtCpf(onlyDig(p.cpf || "")) || "000.000.000-00")} IIRGD/SP</b></p>`}
     <div class="grid3"><div class="field"><label class="f">Nacionalidade *</label><select class="in" data-f="${b}.estrangeiro" data-bool="1" data-rerender="${c}"><option value="0" ${p.estrangeiro ? "" : "selected"}>Brasileira</option><option value="1" ${p.estrangeiro ? "selected" : ""}>Estrangeira</option></select></div>
@@ -497,9 +509,10 @@ async function buscarCepAta(base){
 // consulta a Receita assim que CPF e data de nascimento estão preenchidos (cada CPF + data é consultado uma vez só)
 async function checarCpf(c){
   const p = A.d.membros[c], cpf = onlyDig(p.cpf || ""), nasc = p.nascimento || "", box = document.querySelector(`[data-cpfst="${c}"]`);
-  if (cpf.length !== 11){ delete A.cpf[c]; if (box) box.innerHTML = ""; return atualizarStatus(c); }
+  if (cpf.length !== 11){ delete A.cpf[c]; if (box) box.innerHTML = ""; nomeDaReceita(c); return atualizarStatus(c); }
   const k = cpf + ":" + nasc;
   if (A.cpf[c]?.k === k && A.cpf[c].situacao !== "indisponivel") return;
+  if (A.cpf[c]?.k !== k){ delete A.cpf[c]; nomeDaReceita(c); }
   if (!ATA.cpfValido(cpf)) A.cpf[c] = { k, situacao: "invalido", descricao: "CPF inválido (os dígitos não conferem). Confira o número." };
   else if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) A.cpf[c] = { k, situacao: "sem_nascimento", descricao: "Informe a data de nascimento para consultar o CPF na Receita." };
   else {
@@ -507,6 +520,9 @@ async function checarCpf(c){
     try { A.cpf[c] = { k, ...(P.api.demo ? demoCpf(cpf, nasc) : await P.api.fn("portal-ata", { acao: "cpf", chave: P.key, cpf, nascimento: nasc, nome: p.nome || "", tipo: ehVac() ? "vacancia" : "bienal", id: A.reg.id || null })) }; }
     catch { A.cpf[c] = { k, situacao: "indisponivel", descricao: "Não foi possível consultar a Receita agora. Tente de novo em instantes." }; }
   }
+  const livreAntes = !document.querySelector(`[data-nomerf="${c}"]`);
+  nomeDaReceita(c); salvarRascunho();
+  if (livreAntes !== nomeLivre(c)){ A.abertos.add(c); redesenharPessoa(c); return; }
   if (box) box.innerHTML = selCpf(c); atualizarStatus(c);
 }
 function trocarMembro(c){
@@ -591,4 +607,4 @@ function demoCep(cep){ const r = CEPS_DEMO[cep]; return r ? { cep, logradouro: r
 function demoCpf(cpf, nasc){
   if (cpf === "11144477735") return { situacao: "irregular", descricao: 'CPF com situação "Suspensa" na Receita Federal. Suspensa: a pessoa precisa regularizar o CPF na Receita Federal antes de ser eleita.' };
   if (nasc === "1900-01-01") return { situacao: "divergente", descricao: "A data de nascimento não confere com a da Receita Federal. Confira com a pessoa." };
-  return { situacao: "regular", descricao: "Regular" }; }
+  return { situacao: "regular", descricao: "Regular", nome: "NOME NA RECEITA " + cpf.slice(0, 3) + " DA SILVA" }; }

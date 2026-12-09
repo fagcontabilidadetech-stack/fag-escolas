@@ -86,6 +86,13 @@ export async function preencherDocx(modeloBuf, dados){
 }
 
 // modelos em geral (ATA etc.): preenche os {{campos}} e mantém o layout do Word como está
+// junta vários arquivos num .zip (para "baixar todos")
+export async function zipar(arqs){
+  const { PizZip } = await libs(); const z = new PizZip(), usados = new Set();
+  for (const a of arqs){ let n = a.nome; for (let i = 2; usados.has(n); i++) n = a.nome.replace(/(\.\w+)?$/, ` (${i})$1`); usados.add(n); z.file(n, await a.blob.arrayBuffer()); }
+  return z.generate({ type: "blob", mimeType: "application/zip", compression: "DEFLATE" });
+}
+export function salvarBlob(blob, nome){ const u = URL.createObjectURL(blob), a = document.createElement("a"); a.href = u; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
 export async function preencherModelo(modeloBuf, dados){
   const { PizZip, Docxtemplater } = await libs();
   const zip = new PizZip(modeloBuf);

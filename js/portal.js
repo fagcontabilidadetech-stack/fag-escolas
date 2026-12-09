@@ -1,7 +1,7 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
-import { getApi } from "./api.js?v=20261209e";
-import * as ATA from "./ata.js?v=20261209e";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261209e";
+import { getApi } from "./api.js?v=20261209f";
+import * as ATA from "./ata.js?v=20261209f";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261209f";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
 const SERV = {
@@ -99,6 +99,19 @@ async function baixar(path){
   catch (e){ toast(msgErro(e)); }
 }
 document.addEventListener("click", e => { const a = e.target.closest("[data-dl]"); if (a){ e.preventDefault(); baixar(a.dataset.dl); } });
+// baixa vários documentos de uma vez, num .zip
+async function baixarTodos(lista, nomeZip){
+  if (P.api.demo) return toast("Na demonstração não há arquivo de verdade.");
+  try {
+    toast("Juntando os documentos…");
+    const { zipar, salvarBlob } = await import("./contrato.js?v=20261209f");
+    const arqs = await Promise.all(lista.map(async x => { const r = await P.api.fn("portal-arquivos", { acao: "baixar", chave: P.key, path: x.path }); const f = await fetch(r.url); if (!f.ok) throw new Error("não foi possível baixar " + x.nome); return { nome: x.nome, blob: await f.blob() }; }));
+    salvarBlob(await zipar(arqs), nomeZip.replace(/[\\/:*?"<>|]+/g, " ") + ".zip"); toast(`${arqs.length} documentos baixados`);
+  } catch (e){ toast(msgErro(e)); }
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-dlall]"); if (!b) return; e.preventDefault();
+  const reg = b.dataset.dlall === "bienal" ? P.d.ata : (P.d.vacancias || []).find(v => v.id === b.dataset.dlall);
+  if (reg?.arquivos?.length) baixarTodos(reg.arquivos, b.dataset.nome || "Documentos da ATA"); });
 const nomesArq = inp => [...(inp?.files || [])];
 const rotuloArq = inp => { const n = nomesArq(inp).length; return n ? `${n} arquivo(s)` : "📎 Anexar"; };
 
@@ -393,7 +406,7 @@ function tAta(el){
   if (st === "aprovada"){
     const docs = (a.arquivos || []);
     topo = `<div class="card"><div class="notice ok"><b>✅ ATA aprovada pela FAG em ${fmtDate(a.decididoEm)}.</b> Os documentos já estão prontos, com os dados preenchidos.</div>
-      <h2>Documentos para baixar</h2>${docs.length ? `<div class="arqs">${docs.map(x => `<a href="#" data-dl="${esc(x.path)}">⬇ ${esc(x.nome)}</a>`).join("")}</div>` : `<p class="muted">A FAG está gerando os documentos. Volte em instantes.</p>`}
+      <h2>Documentos para baixar</h2>${docs.length ? `<button class="btn" data-dlall="bienal" data-nome="ATA Bienal - ${esc(P.d.escola?.nome || "")}" style="margin-bottom:8px">⬇ Baixar todos os documentos (ZIP)</button><div class="arqs">${docs.map(x => `<a href="#" data-dl="${esc(x.path)}">⬇ ${esc(x.nome)}</a>`).join("")}</div>` : `<p class="muted">A FAG está gerando os documentos. Volte em instantes.</p>`}
       <h3 style="margin-top:16px">Antes de levar ao cartório</h3><ul class="small" style="line-height:1.7;padding-left:20px">${ATA.orientacoes(cart, a.dados || {}, cmp).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
     el.innerHTML = topo; return;
   }
@@ -434,7 +447,7 @@ function tVac(el){
   if (st === "aprovada"){
     const docs = v.arquivos || [];
     el.innerHTML = `<div class="card">${escolher}<div class="notice ok"><b>✅ ATA de Vacância aprovada pela FAG em ${fmtDate(v.decididoEm)}.</b> Os documentos já estão prontos, com os dados preenchidos.</div>
-      <h2>Documentos para baixar</h2>${docs.length ? `<div class="arqs">${docs.map(x => `<a href="#" data-dl="${esc(x.path)}">⬇ ${esc(x.nome)}</a>`).join("")}</div>` : `<p class="muted">A FAG está gerando os documentos. Volte em instantes.</p>`}
+      <h2>Documentos para baixar</h2>${docs.length ? `<button class="btn" data-dlall="${esc(v.id)}" data-nome="ATA Vacância - ${esc(P.d.escola?.nome || "")}" style="margin-bottom:8px">⬇ Baixar todos os documentos (ZIP)</button><div class="arqs">${docs.map(x => `<a href="#" data-dl="${esc(x.path)}">⬇ ${esc(x.nome)}</a>`).join("")}</div>` : `<p class="muted">A FAG está gerando os documentos. Volte em instantes.</p>`}
       <h3 style="margin-top:16px">Antes de levar ao cartório</h3><ul class="small" style="line-height:1.7;padding-left:20px">${ATA.orientacoesVac(cart, v.dados || {}).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
     return ligarEscolha();
   }

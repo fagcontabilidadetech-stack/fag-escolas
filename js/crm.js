@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261209e";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209e";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209e";
-import { abrirImportador } from "./importador.js?v=20261209e";
-import * as ATA from "./ata.js?v=20261209e";
+import { getApi } from "./api.js?v=20261209f";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209f";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209f";
+import { abrirImportador } from "./importador.js?v=20261209f";
+import * as ATA from "./ata.js?v=20261209f";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -666,7 +666,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261209e");
+const ctrMod = () => import("./contrato.js?v=20261209f");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");
@@ -1246,8 +1246,10 @@ async function analisarAta(x, done){
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
       ${m && x.status !== "aprovada" ? `<button class="btn ok" data-d="aprovada">Aprovar e gerar documentos</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button>` : ""}
       ${m && x.status === "aprovada" ? `<button class="btn sec" id="regera">🔄 Gerar documentos de novo</button><button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}
+      ${x.dados ? `<button class="btn sec" id="zipall">⬇ ${(x.arquivos || []).length ? "Baixar todos os documentos (ZIP)" : "Baixar prévia dos documentos (ZIP)"}</button>` : ""}
       <button class="btn sec" id="wa">💬 Mensagem</button><span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`, { wide: true });
   md.q("#cx").onclick = md.close;
+  md.q("#zipall")?.addEventListener("click", ev => { ev.target.disabled = true; baixarTodosAta(x, false, camp).finally(() => ev.target.disabled = false); });
   md.q("#wa").onclick = () => msgAta(e, x, camp);
   md.querySelectorAll("[data-apath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.apath), "_blank"));
   md.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
@@ -1277,14 +1279,10 @@ async function gerarDocsAta(x, camp){
   const faltam = ATA.DOCS.filter(([k]) => !mods[`${conj}_${k}`]).map(([, l]) => l);
   if (faltam.length) throw new Error(`faltam modelos (${conj === "8Cartorio" ? "8º Cartório" : "cartórios normais"}): ${faltam.join(", ")}. Envie em Configurações.`);
   toast("Gerando os documentos…");
-  const { preencherModelo } = await ctrMod();
-  const dados = ATA.dadosAta(x.dados || {}, { escola: e, campanha: camp, cartorio: cart });
+  const docs = await montarDocs(ATA.DOCS, k => mods[`${conj}_${k}`], ATA.dadosAta(x.dados || {}, { escola: e, campanha: camp, cartorio: cart }), (k, rot) => `${k.slice(0, 1)} - ${rot} - ${e.nome}.docx`);
   const ts = Date.now(), arqs = [], tipo = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-  for (const [k, rot] of ATA.DOCS){
-    const mod = mods[`${conj}_${k}`];
-    const r = await fetch(await S.api.files.url(mod.path)); if (!r.ok) throw new Error("não foi possível baixar o modelo " + rot);
-    const blob = await preencherModelo(await r.arrayBuffer(), dados);
-    const nome = `${k.slice(0, 1)} - ${rot} - ${e.nome}.docx`.replace(/[\\/:*?"<>|]+/g, " "), path = `${e.id}/atas/${camp.ciclo}/doc_${k}_${ts}.docx`;
+  for (const { k, rot, nome, blob } of docs){
+    const path = `${e.id}/atas/${camp.ciclo}/doc_${k}_${ts}.docx`;
     await S.api.files.upload(path, new File([blob], nome, { type: tipo }));
     await S.api.insert("escola_arquivos", { escola_id: e.id, categoria: "ATA", ano: +String(camp.ciclo).slice(0, 4) || null, descricao: `ATA Bienal ${camp.gestao} – ${rot}`, nome, path, tipo, tamanho: blob.size, enviado_por: S.me.nome }).catch(() => {});
     arqs.push({ nome, path });
@@ -1447,8 +1445,10 @@ async function analisarVac(x, done){
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
       ${m && pronto && x.status !== "aprovada" ? `<button class="btn ok" data-d="aprovada">Aprovar e gerar documentos</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button>` : ""}
       ${m && x.status === "aprovada" ? `<button class="btn sec" id="regera">🔄 Gerar documentos de novo</button><button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}
+      ${pronto ? `<button class="btn sec" id="zipall">⬇ ${(x.arquivos || []).length ? "Baixar todos os documentos (ZIP)" : "Baixar prévia dos documentos (ZIP)"}</button>` : ""}
       <button class="btn sec" id="wa">💬 Mensagem</button><span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`, { wide: true });
   md.q("#cx").onclick = md.close;
+  md.q("#zipall")?.addEventListener("click", ev => { ev.target.disabled = true; baixarTodosAta(x, true).finally(() => ev.target.disabled = false); });
   md.q("#wa").onclick = () => msgVac(e, x);
   md.querySelectorAll("[data-apath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.apath), "_blank"));
   md.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
@@ -1470,20 +1470,50 @@ async function analisarVac(x, done){
   md.q("#reab")?.addEventListener("click", async () => { if (!confirm("Reabrir a ATA de Vacância para a escola corrigir e enviar de novo?")) return;
     await S.api.update("ata_eleicoes", { id: x.id }, { status: "ajuste", obs_fag: "A FAG reabriu a ATA para correção." }); md.close(); done?.(); });
 }
+// preenche os modelos e devolve os documentos (sem gravar nada)
+async function montarDocs(DOCS, modelo, dados, nomeDe){
+  const { preencherModelo } = await ctrMod(), out = [];
+  for (const [k, rot] of DOCS){
+    const mod = modelo(k); if (!mod) throw new Error("falta o modelo " + rot);
+    const r = await fetch(await S.api.files.url(mod.path)); if (!r.ok) throw new Error("não foi possível baixar o modelo " + rot);
+    out.push({ k, rot, nome: nomeDe(k, rot).replace(/[\\/:*?"<>|]+/g, " "), blob: await preencherModelo(await r.arrayBuffer(), dados) });
+  }
+  return out;
+}
+const docsVac = (x, mods, conj, cart) => montarDocs(ATA.DOCS_VAC, k => mods[`Vac_${conj}_${k}`], ATA.dadosVacancia(x.dados || {}, { escola: S.esc[x.escola_id], cartorio: cart }), (k, rot) => `${k.slice(0, 1)} - Vacância - ${rot} - ${S.esc[x.escola_id].nome}.docx`);
+// "Baixar todos": os documentos já gerados, ou uma prévia montada na hora (antes de aprovar)
+async function baixarTodosAta(x, vac, camp){
+  const e = S.esc[x.escola_id], cart = e.cartorio || x.cartorio, { zipar, salvarBlob } = await ctrMod();
+  const base = `${vac ? "ATA Vacância" : "ATA Bienal"} - ${e.nome}`.replace(/[\\/:*?"<>|]+/g, " ");
+  try {
+    let arqs;
+    if ((x.arquivos || []).length){
+      toast("Juntando os documentos…");
+      arqs = await Promise.all(x.arquivos.map(async a => { const r = await fetch(await S.api.files.url(a.path)); if (!r.ok) throw new Error("não foi possível baixar " + a.nome); return { nome: a.nome, blob: await r.blob() }; }));
+      salvarBlob(await zipar(arqs), base + ".zip");
+    } else {
+      if (!cart) return toast("Cadastre o cartório da escola para montar os documentos.");
+      if (!x.dados) return toast("A escola ainda não enviou o formulário.");
+      const mods = await modelosAta(), conj = ATA.conjuntoModelos(cart);
+      toast("Montando a prévia dos documentos…");
+      arqs = vac ? await docsVac(x, mods, conj, cart)
+        : await montarDocs(ATA.DOCS, k => mods[`${conj}_${k}`], ATA.dadosAta(x.dados, { escola: e, campanha: camp || await campanhaAta(), cartorio: cart }), (k, rot) => `${k.slice(0, 1)} - ${rot} - ${e.nome}.docx`);
+      salvarBlob(await zipar(arqs), `PRÉVIA - ${base}.zip`);
+    }
+    toast(`${arqs.length} documentos baixados`);
+  } catch (err){ toast("Erro: " + err.message); }
+}
 async function gerarDocsVac(x){
   const e = S.esc[x.escola_id], cart = e.cartorio || x.cartorio; if (!cart) throw new Error("escola sem cartório cadastrado");
   const mods = await modelosAta(), conj = ATA.conjuntoModelos(cart);
   const faltam = ATA.DOCS_VAC.filter(([k]) => !mods[`Vac_${conj}_${k}`]).map(([, l]) => l);
   if (faltam.length) throw new Error(`faltam modelos da Vacância (${conj === "8Cartorio" ? "8º Cartório" : "cartórios normais"}): ${faltam.join(", ")}. Envie em Configurações.`);
   toast("Gerando os documentos…");
-  const { preencherModelo } = await ctrMod();
-  const d = x.dados || {}, dados = ATA.dadosVacancia(d, { escola: e, cartorio: cart });
+  const d = x.dados || {};
+  const docs = await docsVac(x, mods, conj, cart);
   const ts = Date.now(), arqs = [], tipo = "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ano = +String(d.data_assembleia || "").slice(0, 4) || thisYear();
-  for (const [k, rot] of ATA.DOCS_VAC){
-    const mod = mods[`Vac_${conj}_${k}`];
-    const r = await fetch(await S.api.files.url(mod.path)); if (!r.ok) throw new Error("não foi possível baixar o modelo " + rot);
-    const blob = await preencherModelo(await r.arrayBuffer(), dados);
-    const nome = `${k.slice(0, 1)} - Vacância - ${rot} - ${e.nome}.docx`.replace(/[\\/:*?"<>|]+/g, " "), path = `${e.id}/atas/vacancia/${x.id}/doc_${k}_${ts}.docx`;
+  for (const { k, rot, nome, blob } of docs){
+    const path = `${e.id}/atas/vacancia/${x.id}/doc_${k}_${ts}.docx`;
     await S.api.files.upload(path, new File([blob], nome, { type: tipo }));
     await S.api.insert("escola_arquivos", { escola_id: e.id, categoria: "ATA", ano, descricao: `ATA de Vacância ${fmtDate(d.data_assembleia)} – ${rot}`, nome, path, tipo, tamanho: blob.size, enviado_por: S.me.nome }).catch(() => {});
     arqs.push({ nome, path });

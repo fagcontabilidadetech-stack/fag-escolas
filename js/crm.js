@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js";
-import { Board, kanban, battery, popover, closePop } from "./board.js";
-import { abrirImportador } from "./importador.js";
-import * as ATA from "./ata.js";
+import { getApi } from "./api.js?v=20261209c";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209c";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209c";
+import { abrirImportador } from "./importador.js?v=20261209c";
+import * as ATA from "./ata.js?v=20261209c";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -666,7 +666,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js");
+const ctrMod = () => import("./contrato.js?v=20261209c");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");
@@ -1320,6 +1320,9 @@ async function ligarModelosAta(){
   pinta();
   const up = $("#ataModUp"); if (up) up.onchange = async ev => {
     const fs = [...ev.target.files]; ev.target.value = ""; if (!fs.length) return;
+    if (!ATA.DOCS_VAC) return toast("O CRM foi atualizado: recarregue a página (Ctrl+Shift+R) e envie de novo.");
+    toast(`Enviando ${fs.length} modelo(s)…`);
+    try {
     const mods = await modelosAta(); const ok = [], ruins = [];
     for (const f of fs){
       const mt = f.name.match(/ATA_(Bienal|Vacancia)_(Normal|8Cartorio)_(\d)_/i), vac = mt && /^vac/i.test(mt[1]), doc = mt && (vac ? ATA.DOCS_VAC : ATA.DOCS)[+mt[3] - 1];
@@ -1331,6 +1334,7 @@ async function ligarModelosAta(){
     }
     if (ok.length){ await S.api.upsert("config", [{ chave: "modelos_ata", valor: mods }], "chave"); audit("modelos_ata", "config", null, { arquivos: ok }); }
     toast(`${ok.length} modelo(s) salvo(s)` + (ruins.length ? ` · não reconhecidos: ${ruins.join(", ")}` : "")); pinta();
+    } catch (err){ console.error(err); toast("Erro ao enviar os modelos: " + (err?.message || err)); pinta(); }
   };
 }
 

@@ -1,7 +1,7 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
-import { getApi } from "./api.js";
-import * as ATA from "./ata.js";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js";
+import { getApi } from "./api.js?v=20261209c";
+import * as ATA from "./ata.js?v=20261209c";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261209c";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
 const SERV = {

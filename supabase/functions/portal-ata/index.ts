@@ -131,6 +131,23 @@ async function resumoCpf(r: any, _nome?: string) {
   return out;
 }
 
+// cada envio de ATA (Bienal ou Vacância) vira uma pendência APM para a equipe; no reenvio, reabre a mesma pendência
+const RESP_ATA = ["Eunice", "Guilherme Ambrosio", "Lavinia", "Gustavo Soares"];
+async function pendenciaAta(adm: any, escolaId: string, ataId: string, vac: boolean, envios: number, nomeEst: string, quem: string) {
+  if (!ataId) return;
+  const { data: cfg } = await adm.from("config").select("valor").eq("chave", "ata_responsaveis").maybeSingle();
+  const resp = Array.isArray(cfg?.valor) && cfg.valor.length ? cfg.valor : RESP_ATA;
+  const tipo = vac ? "ATA de Vacância" : "ATA Bienal", chave = "ata:" + ataId;
+  const texto = `${tipo} ${envios > 1 ? `reenviada (envio nº ${envios})` : "enviada"} pela escola${quem ? " (" + quem + ")" : ""} para revisão da FAG.\nEscola conforme Estatuto: ${nomeEst}\nRevisar em: CRM → ${vac ? "ATA Vacância" : "ATA Bienal"}. Gerar os documentos, conferir e aprovar para liberar para a escola.`;
+  const { data: t } = await adm.from("tarefas").select("id").eq("auto_chave", chave).maybeSingle();
+  if (t) {
+    await adm.from("tarefas").update({ status: "a_fazer", concluido_em: null, responsaveis: resp }).eq("id", t.id);
+    await adm.from("comentarios").insert({ tarefa_id: t.id, autor_tipo: "escola", autor_nome: quem || "Escola", texto: `📝 ${tipo} reenviada para revisão (envio nº ${envios}).` });
+  } else {
+    await adm.from("tarefas").insert({ escola_id: escolaId, titulo: `${tipo} enviada – revisar e liberar documentos`, descricao: texto, status: "a_fazer",
+      origem: "escola", visivel_escola: false, responsaveis: resp, criado_por: "Portal (ATA)", auto_chave: chave });
+  }
+}
 const idade = (nasc: string, ref: string) => { const n = new Date(nasc), r = new Date(ref); let i = r.getFullYear() - n.getFullYear(); if (r.getMonth() < n.getMonth() || (r.getMonth() === n.getMonth() && r.getDate() < n.getDate())) i--; return i; };
 const TIPOS: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic" };
 const seguro = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w.\-]/g, "_").slice(-100);
@@ -280,9 +297,10 @@ Deno.serve(async (req) => {
     }
     const row = { escola_id: ctx.escola_id, tipo: VAC ? "vacancia" : "bienal", ciclo: VAC ? ctx.ciclo : camp.ciclo, status: "enviada", cartorio: cart || null, dados: d, checagens, anexos,
       enviada_em: new Date().toISOString(), enviada_por: txt(d.enviado_por, 120) || "escola", envios: (ctx.envios || 0) + 1, rascunho: null, rascunho_em: null };
-    const { error: e3 } = VAC ? await adm.from("ata_eleicoes").update(row).eq("id", ctx.id)
-      : await adm.from("ata_eleicoes").upsert(row, { onConflict: "escola_id,tipo,ciclo" });
+    const { data: salvo, error: e3 } = VAC ? await adm.from("ata_eleicoes").update(row).eq("id", ctx.id).select("id").single()
+      : await adm.from("ata_eleicoes").upsert(row, { onConflict: "escola_id,tipo,ciclo" }).select("id").single();
     if (e3) return json({ erro: "FALHA_GRAVAR" }, 500);
+    await pendenciaAta(adm, ctx.escola_id, salvo?.id, VAC, row.envios, txt(d.nome_estatuto, 200), row.enviada_por).catch(() => {});
     return json({ ok: true, checagens });
   } catch (e) {
     return json({ erro: "ERRO", detalhe: String((e as Error)?.message || e).slice(0, 120) }, 500);

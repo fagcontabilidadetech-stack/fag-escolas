@@ -1,5 +1,5 @@
 // ===================== Importador monday → CRM (somente leitura no monday) =====================
-import { esc, modal, toast, ST, canon, makeMatcher, normName, onlyDig, noAcc, MESES, MESES_LONGOS, r2 } from "./util.js?v=20261209f";
+import { esc, modal, toast, ST, canon, makeMatcher, normName, onlyDig, noAcc, MESES, MESES_LONGOS, r2 } from "./util.js?v=20261209g";
 
 const BOARDS = {
   info: { id: 8582711156, nome: "Info APM's" },

@@ -1,7 +1,7 @@
 // ===================== camada de dados =====================
 // Usa o Supabase quando config.js tem URL e chave; senão roda em MODO DEMONSTRAÇÃO (dados só no navegador).
 import { CONFIG } from "../config.js";
-import { r2 } from "./util.js?v=20261209f";
+import { r2 } from "./util.js?v=20261209g";
 
 const PAGE = 1000;
 
@@ -169,7 +169,7 @@ function demoApi(){
         mensalidades: T("mensalidades").filter(m => m.escola_id === e.id && ["a_receber","em_atraso","cobrado"].includes(m.status) && m.competencia <= mes)
           .sort((x, y) => x.competencia.localeCompare(y.competencia)).map(m => ({ competencia: m.competencia, valor: m.valor, cartorio: m.cartorio, extras: m.extras, extrasDesc: m.extras_desc, status: m.status })),
         pendencias: tarefas.filter(t => t.visivel_escola && t.origem === "interna" && t.status !== "concluida").map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, prazo: t.prazo, status: t.status, arquivos: (t.arquivos || []).filter(x => x.path) })),
-        solicitacoes: tarefas.filter(t => t.origem === "escola" || t.visivel_escola).sort((x, y) => (y.criado_em || "").localeCompare(x.criado_em || ""))
+        solicitacoes: tarefas.filter(t => (t.origem === "escola" || t.visivel_escola) && !String(t.auto_chave || "").startsWith("ata:")).sort((x, y) => (y.criado_em || "").localeCompare(x.criado_em || ""))
           .map(t => ({ id: t.id, titulo: t.titulo, descricao: t.descricao, verba: t.verba, status: t.status, criadoEm: t.criado_em, origem: t.origem, para: t.responsaveis || [], arquivos: (t.arquivos || []).filter(x => x.path),
             comentarios: T("comentarios").filter(k => k.tarefa_id === t.id).map(k => ({ autor: k.autor_tipo, nome: k.autor_nome, texto: k.texto, em: k.criado_em, arquivos: k.arquivos || [] })) })),
       });
@@ -180,13 +180,17 @@ function demoApi(){
         resp_email: p.email, resp_tel: p.telefone, obs_escola: p.obsEscola, proposta_status: "enviada", enviada_em: now(), enviada_por: p.enviadaPor || "escola" });
       save(); return { ok: true };
     }
+    const demoPend = (x, vac) => { const k = "ata:" + x.id, t = T("tarefas").find(y => y.auto_chave === k);
+      if (t){ t.status = "a_fazer"; t.concluido_em = null; T("comentarios").push({ id: crypto.randomUUID(), tarefa_id: t.id, autor_tipo: "escola", autor_nome: "Escola", texto: "📝 ATA reenviada para revisão.", criado_em: now(), arquivos: [] }); }
+      else ins("tarefas", { escola_id: e.id, titulo: `${vac ? "ATA de Vacância" : "ATA Bienal"} enviada – revisar e liberar documentos`, descricao: "Enviada pela escola para revisão da FAG.", status: "a_fazer", origem: "escola", visivel_escola: false,
+        responsaveis: ["Eunice", "Guilherme Ambrosio", "Lavinia", "Gustavo Soares"], criado_por: "Portal (ATA)", auto_chave: k, arquivos: [] }); };
     const demoVac = () => { const x = T("ata_eleicoes").find(y => y.id === a.id && y.escola_id === e.id && y.tipo === "vacancia"); if (!x) throw new Error("VACANCIA_NAO_ENCONTRADA"); return x; };
     if (fn === "portal_demo_ata_rascunho" && a.tipo === "vacancia"){ const x = demoVac(); if (!["pendente", "enviada", "ajuste"].includes(x.status)) throw new Error("ATA_FECHADA");
       x.rascunho = a.dados; x.rascunho_em = now(); save(); return { ok: true, em: x.rascunho_em }; }
     if (fn === "portal_demo_ata" && a.tipo === "vacancia"){ const x = demoVac(); if (!["pendente", "enviada", "ajuste"].includes(x.status)) throw new Error("ATA_FECHADA");
       const anexos = (x.anexos || []).filter(a2 => !a.rne?.[a2.cargo]).concat(Object.entries(a.rne || {}).map(([c, n]) => ({ cargo: c, nome: `RNE ${c} - ${n}`, path: `${e.id}/atas/vacancia/${x.id}/rne_${c}_${n}` })));
       Object.assign(x, { status: "enviada", cartorio: e.cartorio || null, dados: a.dados, anexos, checagens: { cpf: {}, cep: {}, receita: false, conferido_em: now() }, enviada_em: now(), enviada_por: a.dados?.enviado_por || "escola", envios: (x.envios || 0) + 1, rascunho: null, rascunho_em: null });
-      save(); return { ok: true }; }
+      demoPend(x, a.tipo === "vacancia"); save(); return { ok: true }; }
     if (fn === "portal_demo_ata_rascunho"){
       const ca = T("config").find(x => x.chave === "campanha_ata").valor;
       let x = T("ata_eleicoes").find(y => y.escola_id === e.id && y.tipo === "bienal" && y.ciclo === ca.ciclo);
@@ -199,7 +203,7 @@ function demoApi(){
       if (!x) x = ins("ata_eleicoes", { escola_id: e.id, tipo: "bienal", ciclo: ca.ciclo, envios: 0, anexos: [], arquivos: [] });
       const anexos = (x.anexos || []).filter(a2 => !a.rne?.[a2.cargo]).concat(Object.entries(a.rne || {}).map(([c, n]) => ({ cargo: c, nome: `RNE ${c} - ${n}`, path: `${e.id}/atas/${ca.ciclo}/rne_${c}_${n}` })));
       Object.assign(x, { status: "enviada", cartorio: e.cartorio || null, dados: a.dados, anexos, checagens: { cpf: {}, cep: {}, receita: false, conferido_em: now() }, enviada_em: now(), enviada_por: a.dados?.enviado_por || "escola", envios: (x.envios || 0) + 1, rascunho: null, rascunho_em: null });
-      save(); return { ok: true }; }
+      demoPend(x, a.tipo === "vacancia"); save(); return { ok: true }; }
     if (fn === "portal_nova_solicitacao"){ const t = ins("tarefas", { escola_id: e.id, titulo: a.p_titulo, descricao: a.p_descricao, verba: a.p_verba, origem: "escola", visivel_escola: true, criado_por: "Escola", criado_em: now(), status: "a_fazer", responsaveis: a.p_para ? [a.p_para] : [], arquivos: [] }); save(); return { ok: true, id: t.id }; }
     if (fn === "portal_comentar"){ const id = crypto.randomUUID(); T("comentarios").push({ id, tarefa_id: a.p_tarefa, autor_tipo: "escola", autor_nome: "Escola", texto: a.p_texto, criado_em: now(), arquivos: [] });
       const t = T("tarefas").find(x => x.id === a.p_tarefa); if (t && t.status === "concluida") t.status = "a_fazer"; save(); return { ok: true, id }; }

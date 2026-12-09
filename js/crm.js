@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261209f";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209f";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209f";
-import { abrirImportador } from "./importador.js?v=20261209f";
-import * as ATA from "./ata.js?v=20261209f";
+import { getApi } from "./api.js?v=20261209g";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209g";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209g";
+import { abrirImportador } from "./importador.js?v=20261209g";
+import * as ATA from "./ata.js?v=20261209g";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -666,7 +666,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261209f");
+const ctrMod = () => import("./contrato.js?v=20261209g");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");
@@ -1226,7 +1226,6 @@ async function analisarAta(x, done){
       <td class="small">${esc((ATA.ESTADOS.find(([k]) => k === p.estado_civil) || ["", ""])[1])}${c !== "PANT" ? `<br>${esc((ATA.VINCULOS.find(([k]) => k === p.vinculo) || ["", ""])[1])}` : ""}</td>
       <td class="small">${esc(ATA.enderecoTxt(p))} – ${esc(p.bairro || "")}<br>${esc(p.cep || "")} ${esc(p.cidade || "")}/${esc(p.uf || "")} ${cep ? (cep.ok ? "✔" : `<b style="color:var(--bad)">${esc(cep.erro || "")}</b>`) : ""}</td></tr>`; };
   const anexos = (x.anexos || []).map(a => `<button class="btn sec sm" data-apath="${esc(a.path)}">📎 ${esc(a.nome)}</button>`).join(" ");
-  const docs = (x.arquivos || []).map(a => `<button class="btn sec sm" data-apath="${esc(a.path)}">⬇ ${esc(a.nome)}</button>`).join(" ");
   const md = modal(`<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h2>ATA Bienal ${esc(camp.gestao)} – ${esc(e.nome)}</h2>${chip(ST.ataForm, x.status)}</div>
     ${!cart ? `<div class="notice bad small">Escola sem cartório cadastrado: preencha antes de aprovar.</div>` : x.cartorio && e.cartorio && x.cartorio !== e.cartorio ? `<div class="notice warn small">O cartório mudou depois do envio (enviado como ${esc(x.cartorio)}, agora ${esc(e.cartorio)}). Os documentos usam o <b>${esc(e.cartorio)}</b>.</div>` : ""}
     ${chk.receita === false ? `<div class="notice warn small">A consulta de CPF na Receita ainda não está ligada: os CPFs foram conferidos só pelos dígitos. Confira a situação cadastral antes de aprovar.</div>` : ""}
@@ -1240,16 +1239,15 @@ async function analisarAta(x, done){
     <div style="overflow:auto;max-height:46vh;border:1px solid var(--line);border-radius:10px"><table class="bd" style="font-size:12.5px"><thead><tr><th>Cargo</th><th>Nome</th><th>CPF / Receita</th><th>Documento</th><th>Estado civil · vínculo</th><th>Endereço / CEP</th></tr></thead>
       <tbody>${CS.map(linha).join("")}</tbody></table></div>
     ${anexos ? `<div style="margin-top:8px"><b class="small">Anexos da escola:</b> ${anexos}</div>` : ""}
-    ${docs ? `<div style="margin-top:8px"><b class="small">Documentos gerados:</b> ${docs}</div>` : ""}
+    <div id="docsAta"></div>
     ${x.obs_fag && x.status !== "aprovada" ? `<div class="notice info small"><b>Última mensagem da FAG:</b> ${esc(x.obs_fag)}</div>` : ""}
     ${m && x.status !== "aprovada" ? `<div class="field" style="margin-top:12px"><label class="f">Mensagem para a escola (obrigatória para ajuste ou recusa)</label><textarea class="in" id="ob" rows="2">${esc(x.obs_fag || "")}</textarea></div>` : ""}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-      ${m && x.status !== "aprovada" ? `<button class="btn ok" data-d="aprovada">Aprovar e gerar documentos</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button>` : ""}
-      ${m && x.status === "aprovada" ? `<button class="btn sec" id="regera">🔄 Gerar documentos de novo</button><button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}
-      ${x.dados ? `<button class="btn sec" id="zipall">⬇ ${(x.arquivos || []).length ? "Baixar todos os documentos (ZIP)" : "Baixar prévia dos documentos (ZIP)"}</button>` : ""}
+      ${m && x.status !== "aprovada" ? `<button class="btn ok" data-d="aprovada">✅ Aprovar e liberar para a escola</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button>` : ""}
+      ${m && x.status === "aprovada" ? `<button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}
       <button class="btn sec" id="wa">💬 Mensagem</button><span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`, { wide: true });
   md.q("#cx").onclick = md.close;
-  md.q("#zipall")?.addEventListener("click", ev => { ev.target.disabled = true; baixarTodosAta(x, false, camp).finally(() => ev.target.disabled = false); });
+  ligarDocsAta(md, x, false, camp, m && !!x.dados);
   md.q("#wa").onclick = () => msgAta(e, x, camp);
   md.querySelectorAll("[data-apath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.apath), "_blank"));
   md.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
@@ -1258,17 +1256,18 @@ async function analisarAta(x, done){
     if (st === "aprovada" && !cart) return toast("Cadastre o cartório da escola antes de aprovar.");
     const ruins = CS.filter(c => ["irregular", "invalido"].includes(chk.cpf?.[c]?.situacao));
     if (st === "aprovada" && ruins.length && !confirm(`Há CPF com problema (${ruins.map(c => ATA.ROTULO[c]).join(", ")}). Aprovar mesmo assim?`)) return;
+    if (st === "aprovada" && !podeAprovarDocs(x)) return;
     b.disabled = true;
     try {
-      if (st === "aprovada"){ await gerarDocsAta(x, camp); }
+      if (st === "aprovada") await aposAprovarAta(x, false, camp);
+      await pendenciaAtaDecidida(x, st);
       await S.api.update("ata_eleicoes", { id: x.id }, { status: st, obs_fag: ob || null, decidido_em: new Date().toISOString(), decidido_por: S.me.nome });
       x.status = st; x.obs_fag = ob;
       audit("ata_" + st, "ata_eleicoes", x.id);
-      md.close(); toast(st === "aprovada" ? "ATA aprovada e documentos gerados" : "Decisão registrada"); done?.();
+      md.close(); toast(st === "aprovada" ? "ATA aprovada: documentos liberados para a escola" : "Decisão registrada"); done?.();
       if (st !== "recusada" && confirm("Abrir a mensagem pronta para avisar a escola pelo WhatsApp?")) msgAta(e, x, camp);
     } catch (err){ toast("Erro: " + err.message); b.disabled = false; }
   });
-  md.q("#regera")?.addEventListener("click", async ev => { ev.target.disabled = true; try { await gerarDocsAta(x, camp); toast("Documentos gerados de novo"); md.close(); done?.(); } catch (err){ toast("Erro: " + err.message); ev.target.disabled = false; } });
   md.q("#reab")?.addEventListener("click", async () => { if (!confirm("Reabrir a ATA para a escola corrigir e enviar de novo? Os documentos gerados ficam guardados nos Arquivos.")) return;
     await S.api.update("ata_eleicoes", { id: x.id }, { status: "ajuste", obs_fag: "A FAG reabriu a ATA para correção." }); md.close(); done?.(); });
 }
@@ -1285,14 +1284,10 @@ async function gerarDocsAta(x, camp){
     const path = `${e.id}/atas/${camp.ciclo}/doc_${k}_${ts}.docx`;
     await S.api.files.upload(path, new File([blob], nome, { type: tipo }));
     await S.api.insert("escola_arquivos", { escola_id: e.id, categoria: "ATA", ano: +String(camp.ciclo).slice(0, 4) || null, descricao: `ATA Bienal ${camp.gestao} – ${rot}`, nome, path, tipo, tamanho: blob.size, enviado_por: S.me.nome }).catch(() => {});
-    arqs.push({ nome, path });
+    arqs.push({ nome, path, em: new Date().toISOString() });
   }
   for (const a of x.arquivos || []){ try { await S.api.files.remove(a.path); } catch {} try { await S.api.remove("escola_arquivos", { path: a.path }); } catch {} }
   await S.api.update("ata_eleicoes", { id: x.id }, { arquivos: arqs, cartorio: cart }); x.arquivos = arqs;
-  // guarda o nome e o endereço do Estatuto na escola (próximas atas já vêm preenchidas)
-  const d = x.dados || {};
-  await S.api.update("escolas", { id: e.id }, { nome_estatuto: d.nome_estatuto || null, endereco_estatuto: d.endereco || null }).then(() => { e.nome_estatuto = d.nome_estatuto; e.endereco_estatuto = d.endereco; }).catch(() => {});
-  await S.api.upsert("atas", [{ escola_id: e.id, ano: +String(camp.ciclo).slice(0, 4), documentos_status: "Feito" }], "escola_id,ano").catch(() => {});
   audit("ata_documentos", "ata_eleicoes", x.id, { arquivos: arqs.map(a => a.nome) });
 }
 async function ligarModelosAta(){
@@ -1416,7 +1411,6 @@ async function analisarVac(x, done){
       <td class="small">${esc((ATA.ESTADOS.find(([k]) => k === p.estado_civil) || ["", ""])[1])}${c !== "PANT" ? `<br>${esc((ATA.VINCULOS.find(([k]) => k === p.vinculo) || ["", ""])[1])}` : ""}</td>
       <td class="small">${esc(ATA.enderecoTxt(p))} – ${esc(p.bairro || "")}<br>${esc(p.cep || "")} ${esc(p.cidade || "")}/${esc(p.uf || "")} ${cep ? (cep.ok ? "✔" : `<b style="color:var(--bad)">${esc(cep.erro || "")}</b>`) : ""}</td></tr>`; };
   const motivo = s => s.tipo === "destituicao" ? `Destituição: ${s.motivo_txt || ""}` : s.motivo === "outro" ? s.motivo_txt || "" : (ATA.MOTIVOS.find(([k]) => k === s.motivo) || ["", ""])[1];
-  const docs = (x.arquivos || []).map(a => `<button class="btn sec sm" data-apath="${esc(a.path)}">⬇ ${esc(a.nome)}</button>`).join(" ");
   const anexos = (x.anexos || []).map(a => `<button class="btn sec sm" data-apath="${esc(a.path)}">📎 ${esc(a.nome)}</button>`).join(" ");
   const pronto = x.status !== "pendente" && x.dados;
   const md = modal(`<div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><h2>ATA de Vacância – ${esc(e.nome)}</h2>${chip(ST.ataForm, x.status)}</div>
@@ -1439,16 +1433,15 @@ async function analisarVac(x, done){
     <div class="small muted">Conselho Fiscal: ${esc((ATA.CONSELHO_OPCOES.find(([k]) => k === (d.conselho || ATA.conselhoPadrao(cart))) || ["", ""])[1])}</div>
     <div class="small" style="columns:2;line-height:1.7">${ATA.cargosVac(cart, d.conselho).map(c => `<div><span class="muted">${esc(ATA.CARGO_ATA[c])}:</span> <b>${esc(vagos.includes(c) ? (d.membros?.[c]?.nome || "") + " (eleito)" : d.composicao?.[c] || "—")}</b></div>`).join("")}</div>`}
     ${anexos ? `<div style="margin-top:8px"><b class="small">Anexos da escola:</b> ${anexos}</div>` : ""}
-    ${docs ? `<div style="margin-top:8px"><b class="small">Documentos gerados:</b> ${docs}</div>` : ""}
+    <div id="docsAta"></div>
     ${x.obs_fag && x.status !== "aprovada" ? `<div class="notice info small"><b>Última mensagem da FAG:</b> ${esc(x.obs_fag)}</div>` : ""}
     ${m && pronto && x.status !== "aprovada" ? `<div class="field" style="margin-top:12px"><label class="f">Mensagem para a escola (obrigatória para ajuste ou recusa)</label><textarea class="in" id="ob" rows="2">${esc(x.obs_fag || "")}</textarea></div>` : ""}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-      ${m && pronto && x.status !== "aprovada" ? `<button class="btn ok" data-d="aprovada">Aprovar e gerar documentos</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button>` : ""}
-      ${m && x.status === "aprovada" ? `<button class="btn sec" id="regera">🔄 Gerar documentos de novo</button><button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}
-      ${pronto ? `<button class="btn sec" id="zipall">⬇ ${(x.arquivos || []).length ? "Baixar todos os documentos (ZIP)" : "Baixar prévia dos documentos (ZIP)"}</button>` : ""}
+      ${m && pronto && x.status !== "aprovada" ? `<button class="btn ok" data-d="aprovada">✅ Aprovar e liberar para a escola</button><button class="btn warn" data-d="ajuste">Pedir ajuste</button><button class="btn bad" data-d="recusada">Recusar</button>` : ""}
+      ${m && x.status === "aprovada" ? `<button class="btn sec" id="reab">Reabrir para a escola</button>` : ""}
       <button class="btn sec" id="wa">💬 Mensagem</button><span style="flex:1"></span><button class="btn sec" id="cx">Fechar</button></div>`, { wide: true });
   md.q("#cx").onclick = md.close;
-  md.q("#zipall")?.addEventListener("click", ev => { ev.target.disabled = true; baixarTodosAta(x, true).finally(() => ev.target.disabled = false); });
+  ligarDocsAta(md, x, true, null, m && pronto);
   md.q("#wa").onclick = () => msgVac(e, x);
   md.querySelectorAll("[data-apath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.apath), "_blank"));
   md.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
@@ -1457,16 +1450,17 @@ async function analisarVac(x, done){
     if (st === "aprovada" && !cart) return toast("Cadastre o cartório da escola antes de aprovar.");
     const ruins = [...vagos, "PANT"].filter(c => ["irregular", "invalido"].includes(chk.cpf?.[c]?.situacao));
     if (st === "aprovada" && ruins.length && !confirm(`Há CPF com problema (${ruins.map(c => c === "PANT" ? "Presidente" : ATA.CARGO_ATA[c]).join(", ")}). Aprovar mesmo assim?`)) return;
+    if (st === "aprovada" && !podeAprovarDocs(x)) return;
     b.disabled = true;
     try {
-      if (st === "aprovada") await gerarDocsVac(x);
+      if (st === "aprovada") await aposAprovarAta(x, true);
+      await pendenciaAtaDecidida(x, st);
       await S.api.update("ata_eleicoes", { id: x.id }, { status: st, obs_fag: ob || null, decidido_em: new Date().toISOString(), decidido_por: S.me.nome });
       x.status = st; x.obs_fag = ob; audit("ata_vac_" + st, "ata_eleicoes", x.id);
-      md.close(); toast(st === "aprovada" ? "ATA de Vacância aprovada e documentos gerados" : "Decisão registrada"); done?.();
+      md.close(); toast(st === "aprovada" ? "ATA de Vacância aprovada: documentos liberados para a escola" : "Decisão registrada"); done?.();
       if (st !== "recusada" && confirm("Abrir a mensagem pronta para avisar a escola pelo WhatsApp?")) msgVac(e, x);
     } catch (err){ toast("Erro: " + err.message); b.disabled = false; }
   });
-  md.q("#regera")?.addEventListener("click", async ev => { ev.target.disabled = true; try { await gerarDocsVac(x); toast("Documentos gerados de novo"); md.close(); done?.(); } catch (err){ toast("Erro: " + err.message); ev.target.disabled = false; } });
   md.q("#reab")?.addEventListener("click", async () => { if (!confirm("Reabrir a ATA de Vacância para a escola corrigir e enviar de novo?")) return;
     await S.api.update("ata_eleicoes", { id: x.id }, { status: "ajuste", obs_fag: "A FAG reabriu a ATA para correção." }); md.close(); done?.(); });
 }
@@ -1503,6 +1497,73 @@ async function baixarTodosAta(x, vac, camp){
     toast(`${arqs.length} documentos baixados`);
   } catch (err){ toast("Erro: " + err.message); }
 }
+/* ---------- documentos da ATA: a FAG gera, confere (baixa, substitui ou apaga) e só então aprova e libera para a escola ---------- */
+const docsDesatualizados = x => (x.arquivos || []).length > 0 && !!x.enviada_em && String(x.arquivos[0].em || "") < String(x.enviada_em);
+function podeAprovarDocs(x){
+  if (!(x.arquivos || []).length){ toast("Primeiro gere os documentos para conferência, baixe e confira. Depois aprove."); return false; }
+  if (docsDesatualizados(x) && !confirm("A escola reenviou a ATA depois que os documentos foram gerados. Aprovar e liberar mesmo assim, com os documentos atuais?")) return false;
+  return true;
+}
+// guarda o nome e o endereço do Estatuto na escola (as próximas atas já vêm preenchidas) e marca o controle anual
+async function aposAprovarAta(x, vac, camp){
+  const e = S.esc[x.escola_id], d = x.dados || {};
+  await S.api.update("escolas", { id: e.id }, { nome_estatuto: d.nome_estatuto || null, endereco_estatuto: d.endereco || null }).then(() => { e.nome_estatuto = d.nome_estatuto; e.endereco_estatuto = d.endereco; }).catch(() => {});
+  if (!vac && camp) await S.api.upsert("atas", [{ escola_id: e.id, ano: +String(camp.ciclo).slice(0, 4), documentos_status: "Feito" }], "escola_id,ano").catch(() => {});
+}
+// a pendência APM criada quando a escola enviou acompanha a decisão
+async function pendenciaAtaDecidida(x, st){
+  try {
+    const ts = await S.api.select("tarefas", { eq: { auto_chave: "ata:" + x.id } });
+    for (const t of ts) await S.api.update("tarefas", { id: t.id }, st === "ajuste" ? { status: "pendente" } : { status: "concluida", concluido_em: new Date().toISOString() });
+  } catch {}
+}
+const pastaAta = x => `${x.escola_id}/atas/${x.tipo === "vacancia" ? "vacancia/" + x.id : x.ciclo}`;
+async function subirArquivoAta(x, f, nome){
+  const e = S.esc[x.escola_id], ext = (f.name.split(".").pop() || "").toLowerCase();
+  const path = `${pastaAta(x)}/doc_manual_${Date.now()}.${ext}`;
+  await S.api.files.upload(path, f);
+  await S.api.insert("escola_arquivos", { escola_id: e.id, categoria: "ATA", ano: new Date().getFullYear(), descricao: `${x.tipo === "vacancia" ? "ATA de Vacância" : "ATA Bienal"} – ${nome} (ajustado pela FAG)`, nome, path, tipo: f.type || null, tamanho: f.size, enviado_por: S.me.nome }).catch(() => {});
+  return { nome, path, em: new Date().toISOString(), manual: true };
+}
+async function apagarArquivoAta(a){ try { await S.api.files.remove(a.path); } catch {} try { await S.api.remove("escola_arquivos", { path: a.path }); } catch {} }
+function docsAtaHTML(x, m){
+  const arqs = x.arquivos || [], aprov = x.status === "aprovada";
+  return `<div style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fbfaf6">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><b>📄 Documentos ${aprov ? "<span class='tag' style='background:#e9f6e2'>liberados para a escola</span>" : "para conferência <span class='tag' style='background:#fff4dc'>a escola ainda não vê</span>"}</b>
+      <span style="display:flex;gap:6px;flex-wrap:wrap">${arqs.length ? `<button class="btn sec sm" id="zipall">⬇ Baixar todos (ZIP)</button>` : ""}
+        ${m ? `<button class="btn sm ${arqs.length ? "sec" : ""}" id="gerDocs">${arqs.length ? "🔄 Gerar de novo" : "📄 Gerar documentos para conferência"}</button><label class="btn sec sm" style="cursor:pointer">➕ Adicionar arquivo<input type="file" id="addDoc" accept=".docx,.doc,.pdf" hidden></label>` : ""}</span></div>
+    ${docsDesatualizados(x) ? `<div class="notice warn small" style="margin:8px 0 0">A escola reenviou a ATA depois que estes documentos foram gerados. Gere de novo para usar os dados novos.</div>` : ""}
+    ${arqs.length ? `<table class="bd" style="font-size:12.5px;margin-top:8px"><tbody>${arqs.map((a, i) => `<tr><td>${esc(a.nome)}${a.manual ? ` <span class="tag" style="background:#eef2fb">ajustado pela FAG</span>` : ""}<div class="small muted">${a.em ? fmtDate(a.em) : ""}</div></td>
+        <td style="white-space:nowrap;text-align:right"><button class="btn sec sm" data-apath="${esc(a.path)}">⬇ Baixar</button>
+        ${m ? `<label class="btn sec sm" style="cursor:pointer" title="Trocar por um arquivo corrigido (Word ou PDF)">🔁 Substituir<input type="file" data-sub="${i}" accept=".docx,.doc,.pdf" hidden></label> <button class="btn sec sm" data-del="${i}" title="Apagar">🗑</button>` : ""}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="small muted" style="margin:8px 0 0">${x.dados ? "Gere os documentos, baixe e confira. Se precisar, substitua ou apague algum. Quando estiver tudo certo, clique em <b>Aprovar e liberar para a escola</b>." : "A escola ainda não enviou o formulário."}</p>`}</div>`;
+}
+function ligarDocsAta(md, x, vac, camp, m){
+  const box = md.q("#docsAta"); if (!box) return;
+  const pinta = () => { box.innerHTML = docsAtaHTML(x, m); liga(); };
+  const ocupado = async (el, fn) => { el && (el.disabled = true); try { await fn(); } catch (err){ toast("Erro: " + err.message); } finally { pinta(); } };
+  const liga = () => {
+    box.querySelectorAll("[data-apath]").forEach(b => b.onclick = async () => window.open(await S.api.files.url(b.dataset.apath), "_blank"));
+    box.querySelector("#zipall")?.addEventListener("click", ev => ocupado(ev.target, () => baixarTodosAta(x, vac, camp)));
+    box.querySelector("#gerDocs")?.addEventListener("click", ev => {
+      if ((x.arquivos || []).length && !confirm("Gerar todos os documentos de novo com os dados da escola? Os arquivos atuais (inclusive os substituídos à mão) serão trocados.")) return;
+      ocupado(ev.target, async () => { vac ? await gerarDocsVac(x) : await gerarDocsAta(x, camp || await campanhaAta()); toast("Documentos gerados. Baixe e confira."); });
+    });
+    box.querySelector("#addDoc")?.addEventListener("change", ev => { const f = ev.target.files[0]; if (!f) return;
+      ocupado(null, async () => { const a = await subirArquivoAta(x, f, f.name); const arqs = [...(x.arquivos || []), a];
+        await S.api.update("ata_eleicoes", { id: x.id }, { arquivos: arqs }); x.arquivos = arqs; audit("ata_doc_add", "ata_eleicoes", x.id, { arquivo: f.name }); toast("Arquivo adicionado"); }); });
+    box.querySelectorAll("[data-sub]").forEach(inp => inp.onchange = () => { const f = inp.files[0], i = +inp.dataset.sub; if (!f) return;
+      ocupado(null, async () => { const old = x.arquivos[i], ext = (f.name.split(".").pop() || "docx").toLowerCase();
+        const a = await subirArquivoAta(x, f, old.nome.replace(/\.\w+$/, "") + "." + ext); const arqs = [...x.arquivos]; arqs[i] = a;
+        await S.api.update("ata_eleicoes", { id: x.id }, { arquivos: arqs }); x.arquivos = arqs; await apagarArquivoAta(old);
+        audit("ata_doc_substituido", "ata_eleicoes", x.id, { arquivo: old.nome }); toast("Arquivo substituído"); }); });
+    box.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const i = +b.dataset.del, old = x.arquivos[i];
+      if (!confirm(`Apagar "${old.nome}"?${x.status === "aprovada" ? " A escola deixa de ver este arquivo." : ""}`)) return;
+      ocupado(b, async () => { const arqs = x.arquivos.filter((_, j) => j !== i); await S.api.update("ata_eleicoes", { id: x.id }, { arquivos: arqs }); x.arquivos = arqs; await apagarArquivoAta(old);
+        audit("ata_doc_apagado", "ata_eleicoes", x.id, { arquivo: old.nome }); toast("Arquivo apagado"); }); });
+  };
+  pinta();
+}
 async function gerarDocsVac(x){
   const e = S.esc[x.escola_id], cart = e.cartorio || x.cartorio; if (!cart) throw new Error("escola sem cartório cadastrado");
   const mods = await modelosAta(), conj = ATA.conjuntoModelos(cart);
@@ -1516,11 +1577,10 @@ async function gerarDocsVac(x){
     const path = `${e.id}/atas/vacancia/${x.id}/doc_${k}_${ts}.docx`;
     await S.api.files.upload(path, new File([blob], nome, { type: tipo }));
     await S.api.insert("escola_arquivos", { escola_id: e.id, categoria: "ATA", ano, descricao: `ATA de Vacância ${fmtDate(d.data_assembleia)} – ${rot}`, nome, path, tipo, tamanho: blob.size, enviado_por: S.me.nome }).catch(() => {});
-    arqs.push({ nome, path });
+    arqs.push({ nome, path, em: new Date().toISOString() });
   }
   for (const a of x.arquivos || []){ try { await S.api.files.remove(a.path); } catch {} try { await S.api.remove("escola_arquivos", { path: a.path }); } catch {} }
   await S.api.update("ata_eleicoes", { id: x.id }, { arquivos: arqs, cartorio: cart }); x.arquivos = arqs;
-  await S.api.update("escolas", { id: e.id }, { nome_estatuto: d.nome_estatuto || null, endereco_estatuto: d.endereco || null }).then(() => { e.nome_estatuto = d.nome_estatuto; e.endereco_estatuto = d.endereco; }).catch(() => {});
   audit("ata_vac_documentos", "ata_eleicoes", x.id, { arquivos: arqs.map(a => a.nome) });
 }
 

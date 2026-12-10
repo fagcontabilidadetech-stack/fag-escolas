@@ -307,6 +307,9 @@ function docxParaDefinicao(zip){
   if (ini < 0) ini = conteudo.findIndex(n => /S[ãa]o Paulo, \d/.test(txt(n)));
   if (ini > 0){
     const bloco = conteudo.splice(ini);
+    // espaço maior para as assinaturas do CONTRATANTE e da CONTRATADA (acima e abaixo da linha dos nomes)
+    const k = bloco.findIndex(n => /CONTRATANTE/.test(JSON.stringify(n)));
+    if (k >= 0){ bloco.splice(k + 1, 0, { text: " ", margin: [0, 0, 0, 34] }); bloco.splice(k, 0, { text: " ", margin: [0, 0, 0, 34] }); }
     const t = bloco.findIndex(n => /Testemunhas/i.test(txt(n)));
     if (t > 0){ conteudo.push({ stack: bloco.slice(0, t), unbreakable: true }, { stack: bloco.slice(t), unbreakable: true }); }
     else conteudo.push({ stack: bloco, unbreakable: true });

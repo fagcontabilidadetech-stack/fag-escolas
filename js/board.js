@@ -1,5 +1,5 @@
 // ===================== quadro estilo monday (grupos, status coloridos, edição na célula) =====================
-import { esc, brl, fmtDate, chip, toast, $$ } from "./util.js?v=20261209g";
+import { esc, brl, fmtDate, chip, toast, $$ } from "./util.js?v=20261210a";
 
 const GROUP_COLORS = ["#3560b5","#ef3a20","#63b231","#fabb17","#f46e16","#66c8f0","#9d50dd","#f89fa1","#037f4c","#22305e","#ff5ac4","#7f5347"];
 let popEl = null;

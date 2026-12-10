@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261209g";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261209g";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261209g";
-import { abrirImportador } from "./importador.js?v=20261209g";
-import * as ATA from "./ata.js?v=20261209g";
+import { getApi } from "./api.js?v=20261210a";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210a";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210a";
+import { abrirImportador } from "./importador.js?v=20261210a";
+import * as ATA from "./ata.js?v=20261210a";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -155,7 +155,13 @@ async function carregarVigentes(){
   const cs = await S.api.select("contratos", { eq: { ano: thisYear() } }).catch(() => []);
   S.vig = Object.fromEntries(cs.filter(x => x.honorario != null && (x.ano < S.cfg?.ano || x.proposta_status === "aprovada" || x.monday_id)).map(x => [x.escola_id, r2(+x.honorario + (+x.pacotes || 0))]));
 }
-const vigente = e => S.vig?.[e.id] ?? (e.honorario != null ? +e.honorario : null);
+// mensalidade atual: a do cadastro da escola (do ano honorario_ano). Enquanto o cadastro não tem o ano corrente, usa o contrato do ano.
+const vigente = e => e.honorario != null && +e.honorario_ano >= thisYear() ? +e.honorario : (S.vig?.[e.id] ?? (e.honorario != null ? +e.honorario : null));
+const anoAtual = e => +e.honorario_ano || thisYear();
+const anterior = e => e.honorario_anterior != null ? +e.honorario_anterior : null;
+const proxMes = d => { const [y, m] = d.split("-").map(Number); return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`; };
+const mes1 = d => d ? String(d).slice(0, 7) + "-01" : null;
+const naVigencia = (e, comp) => (!e.contrato_inicio || comp >= mes1(e.contrato_inicio)) && (!e.contrato_fim || comp <= mes1(e.contrato_fim));
 const escNome = id => S.esc[id]?.nome || (id ? "?" : "—");
 
 /* =============== NAVEGAÇÃO =============== */
@@ -359,7 +365,9 @@ async function pgEscolas(c){
       { key: "dre", label: "DRE", type: "text", width: 60, editable: E },
       { key: "grupo", label: "Grupo", type: "status", dict: ST.grupo, width: 80, editable: E, battery: true },
       { key: "situacao", label: "Situação", type: "status", dict: { ativa: { label: "Ativa", color: "#63b231" }, "ex-cliente": { label: "Ex-cliente", color: "#a9a9a9" } }, width: 100, editable: E, battery: false },
-      { key: "_vig", label: "Mensalidade vigente", type: "custom", width: 120, fget: e => vigente(e) ?? "", render: e => vigente(e) != null ? brl(vigente(e)) : `<span class="muted small">–</span>` },
+      { key: "_ant", label: "Mensalidade anterior", type: "custom", width: 120, fget: e => anterior(e) ?? "", render: e => anterior(e) != null ? brl(anterior(e)) : `<span class="muted small">–</span>` },
+      { key: "_vig", label: "Mensalidade atual", type: "custom", width: 120, fget: e => vigente(e) ?? "", render: e => vigente(e) != null ? brl(vigente(e)) : `<span class="muted small">–</span>` },
+      { key: "_vigc", label: "Vigência do contrato", type: "custom", width: 150, fget: e => [e.contrato_inicio, e.contrato_fim].filter(Boolean).join(" a "), render: e => e.contrato_inicio || e.contrato_fim ? `<span class="small">${fmtDate(e.contrato_inicio) || "…"} a ${fmtDate(e.contrato_fim) || "indeterminado"}</span>` : `<span class="muted small">–</span>` },
       { key: "responsaveis", label: "Responsáveis", type: "people", width: 120, editable: E },
       ...(tem("acessos") ? [
         { key: "sig_login", label: "SIG – login", type: "custom", width: 150, travavel: true, fget: e => acc[e.id]?.sig_login || "", render: e => acc[e.id]?.sig_login ? `<span class="mono">${esc(acc[e.id].sig_login)}</span> <button class="btn ghost sm" data-cpl="${e.id}" title="Copiar login">⧉</button>` : `<span class="muted small">–</span>` },
@@ -453,8 +461,12 @@ function editarEscola(e, done){
     <div class="grid3">${f("ccm", "CCM")}${f("telefone", "Telefone")}${f("procuracao_validade", "Validade da procuração", "date")}</div>
     ${f("email", "E-mail", "email")}
     <div class="grid3"><div class="field"><label class="f">Grupo${tv("grupo") ? LBL_TRAVA : ""}</label><select class="in" data-k="grupo" ${tv("grupo") ? "disabled" : ""}><option ${e.grupo === "A" ? "selected" : ""}>A</option><option ${e.grupo === "B" ? "selected" : ""}>B</option></select></div>
-      ${n ? f("honorario", "Mensalidade inicial", "number") : ""}
       <div class="field"><label class="f">Situação${tv("situacao") ? LBL_TRAVA : ""}</label><select class="in" data-k="situacao" ${tv("situacao") ? "disabled" : ""}><option value="ativa">Ativa</option><option value="ex-cliente" ${e.situacao === "ex-cliente" ? "selected" : ""}>Ex-cliente</option></select></div></div>
+    <div class="grid2">${f("honorario_anterior", "Mensalidade anterior (R$)", "number")}${f("honorario", "Mensalidade atual (R$)", "number")}</div>
+    <div class="grid2">${f("contrato_inicio", "Início da vigência do contrato", "date")}${f("contrato_fim", "Fim da vigência (deixe vazio se indeterminado)", "date")}</div>
+    <p class="small muted" style="margin:-4px 0 10px">A mensalidade atual e a vigência alimentam o módulo Mensalidades: os meses dentro da vigência são criados com este valor. Na virada do ano a atual passa a ser a anterior e a nova vem da Renovação.</p>
+    <div class="field"><label class="f">Responsáveis FAG${tv("responsaveis") ? LBL_TRAVA : ""}</label><div style="display:flex;flex-wrap:wrap;gap:6px 14px">${S.team.map(p => `<label class="small" style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-resp="${esc(p)}" ${(e.responsaveis || []).includes(p) ? "checked" : ""} ${tv("responsaveis") ? "disabled" : ""}>${esc(p)}</label>`).join("")}</div></div>
+    ${f("nome_estatuto", "Nome conforme o Estatuto (para cartório)")}
     <div class="field"><label class="f">Cartório de registro da APM (Oficial de Registro Civil de Pessoa Jurídica da Capital)${tv("cartorio") ? LBL_TRAVA : ""}</label><select class="in" data-k="cartorio" ${tv("cartorio") ? "disabled" : ""}><option value="">— não informado —</option>${Object.entries(ST.cartorio).map(([k, d]) => `<option value="${k}" ${e.cartorio === k ? "selected" : ""}>${d.label}${k === "8º" ? " (modelos próprios)" : ""}</option>`).join("")}</select></div>
     <div class="field"><label class="f">Outros nomes (como aparece no monday, separados por ;)</label><input class="in" data-k="aliases" value="${esc((e.aliases || []).join("; "))}"></div>
     <div class="field"><label class="f">Observações</label><textarea class="in" data-k="obs" rows="2">${esc(e.obs || "")}</textarea></div>
@@ -464,15 +476,62 @@ function editarEscola(e, done){
     const d = {}; m.querySelectorAll("[data-k]").forEach(i => { if (i.disabled) return; let v = i.value.trim(); d[i.dataset.k] = v === "" ? null : v; });
     if (!n && travado("nome")) d.nome = e.nome;
     d.aliases = (d.aliases || "").split(";").map(s => s.trim()).filter(Boolean);
-    if (d.honorario != null) d.honorario = +d.honorario;
+    if (!(n ? false : tv("responsaveis"))) d.responsaveis = [...m.querySelectorAll("[data-resp]:checked")].map(i => i.dataset.resp);
+    for (const k of ["honorario", "honorario_anterior"]) if (d[k] != null) d[k] = arred(+String(d[k]).replace(",", "."));
+    if ("honorario" in d && (n || +d.honorario !== +e.honorario)) d.honorario_ano = thisYear();
+    if (d.contrato_inicio && d.contrato_fim && d.contrato_fim < d.contrato_inicio) return m.q("#er").textContent = "O fim da vigência é antes do início.";
+    const antes = n ? null : { ...e };
     if (!d.nome) return m.q("#er").textContent = "Informe o nome.";
     if (d.cnpj && onlyDig(d.cnpj).length !== 14) return m.q("#er").textContent = "CNPJ inválido.";
     try {
-      if (n){ d.chave = newKey(); const [x] = await S.api.insert("escolas", d); S.escolas.push(x); }
-      else { const [x] = await S.api.update("escolas", { id: e.id }, d); Object.assign(e, x); }
-      setEscolas(S.escolas.sort((a, b) => a.nome.localeCompare(b.nome))); m.close(); toast("Salvo"); done?.();
+      let alvo;
+      if (n){ d.chave = newKey(); const [x] = await S.api.insert("escolas", d); S.escolas.push(x); alvo = x; }
+      else { const [x] = await S.api.update("escolas", { id: e.id }, d); Object.assign(e, x); alvo = e; }
+      setEscolas(S.escolas.sort((a, b) => a.nome.localeCompare(b.nome))); m.close(); toast("Salvo");
+      if (tem("mensalidades") && edita("mensalidades")) await sincronizarMensalidades(alvo, antes).catch(err => toast("Mensalidades: " + err.message));
+      done?.();
     } catch (err){ m.q("#er").textContent = err.message; }
   };
+}
+
+/* cadastro → módulo Mensalidades: cria os meses da vigência, atualiza o valor das que estão em aberto e tira as que ficaram fora da vigência */
+async function sincronizarMensalidades(e, antes){
+  const hoje = mes1(today()), ano = thisYear(), ms = await S.api.select("mensalidades", { eq: { escola_id: e.id } });
+  const tem = new Set(ms.map(m => m.competencia)), valor = vigente(e) ?? (e.honorario != null ? +e.honorario : null);
+  const mudouVig = !antes || antes.contrato_inicio !== e.contrato_inicio || antes.contrato_fim !== e.contrato_fim || antes.situacao !== e.situacao;
+  // 1) meses que faltam dentro da vigência (do início — ou deste ano — até o fim da vigência ou dezembro)
+  const criar = [];
+  if (e.situacao === "ativa" && valor != null && mudouVig && (e.contrato_inicio || !antes)){
+    const ini = mes1(e.contrato_inicio) || hoje, anoFim = Math.max(ano, +ini.slice(0, 4));
+    let dt = ini < `${ano}-01-01` ? `${ano}-01-01` : ini; const teto = e.contrato_fim ? `${anoFim + 1}-12-01` : `${anoFim}-12-01`, lim = e.contrato_fim && mes1(e.contrato_fim) < teto ? mes1(e.contrato_fim) : teto;
+    for (; dt <= lim; dt = proxMes(dt)) if (!tem.has(dt)) criar.push(dt);
+  }
+  // 2) valor da mensalidade atual mudou: atualizar as que estão a receber, deste mês em diante, que estavam com o valor antigo
+  const mudarValor = antes && antes.honorario != null && valor != null && +antes.honorario !== +e.honorario
+    ? ms.filter(m => m.competencia >= hoje && m.status === "a_receber" && +m.valor === +antes.honorario && naVigencia(e, m.competencia)) : [];
+  // 3) a receber fora da vigência (ou ex-cliente: deste mês em diante)
+  const tirar = mudouVig && antes ? ms.filter(m => m.status === "a_receber" && (e.situacao !== "ativa" ? m.competencia >= hoje : !naVigencia(e, m.competencia))) : [];
+  if (!criar.length && !mudarValor.length && !tirar.length) return;
+  const lista = l => l.slice(0, 14).map(compLabel).join(", ") + (l.length > 14 ? "…" : "");
+  const md = modal(`<h2>Atualizar Mensalidades – ${esc(e.nome)}</h2><p class="small muted">O cadastro mudou. Confirme o que levar para o módulo Mensalidades:</p>
+    ${criar.length ? `<label class="small" style="display:flex;gap:8px;margin:8px 0"><input type="checkbox" id="sC" checked><span><b>Criar ${criar.length} mês(es)</b> com ${brl(valor)}: ${lista(criar)}</span></label>` : ""}
+    ${mudarValor.length ? `<label class="small" style="display:flex;gap:8px;margin:8px 0"><input type="checkbox" id="sV" checked><span><b>Mudar o valor de ${mudarValor.length} mensalidade(s) a receber</b> de ${brl(antes.honorario)} para ${brl(valor)}: ${lista(mudarValor.map(m => m.competencia))}</span></label>` : ""}
+    ${tirar.length ? `<label class="small" style="display:flex;gap:8px;margin:8px 0"><input type="checkbox" id="sT"><span><b>Excluir ${tirar.length} mensalidade(s) a receber</b> fora da vigência${e.situacao !== "ativa" ? " (escola virou ex-cliente)" : ""}: ${lista(tirar.map(m => m.competencia))}</span></label>` : ""}
+    <p class="small muted">Mensalidades pagas, cobradas ou em atraso nunca são alteradas aqui.</p>
+    <div style="display:flex;gap:8px"><button class="btn" id="ok">Aplicar</button><button class="btn sec" id="cx">Agora não</button></div>`);
+  await new Promise(res => {
+    md.q("#cx").onclick = () => { md.close(); res(); };
+    md.q("#ok").onclick = async () => { md.q("#ok").disabled = true;
+      try {
+        let n = 0;
+        if (md.q("#sC")?.checked){ await S.api.upsert("mensalidades", criar.map(c => ({ escola_id: e.id, competencia: c, valor, status: "a_receber", responsaveis: e.responsaveis || [] })), "escola_id,competencia", { ignoreDuplicates: true }); n += criar.length; }
+        if (md.q("#sV")?.checked) for (const m of mudarValor){ await S.api.update("mensalidades", { id: m.id }, { valor }); n++; }
+        if (md.q("#sT")?.checked){ await S.api.removeMany("mensalidades", tirar.map(m => m.id)); n += tirar.length; }
+        audit("cadastro_mensalidades", "escolas", e.id, { criadas: md.q("#sC")?.checked ? criar.length : 0, valor: md.q("#sV")?.checked ? mudarValor.length : 0, excluidas: md.q("#sT")?.checked ? tirar.length : 0 });
+        toast(`Mensalidades atualizadas (${n})`); md.close(); res();
+      } catch (err){ toast("Erro: " + err.message); md.q("#ok").disabled = false; }
+    };
+  });
 }
 
 /* =============== FICHA 360° DA ESCOLA =============== */
@@ -510,7 +569,7 @@ async function fResumo(fb, e, again){
       : `<p class="muted">Esta escola ainda não tem chave.</p>${edita("escolas") ? `<button class="btn" id="novaK">Gerar chave e link</button>` : ""}`}
     </div>
     <div class="kpis">
-      <div class="kpi"><div class="l">Mensalidade vigente ${thisYear()}</div><div class="v">${brl(vigente(e))}</div><div class="s">Grupo ${e.grupo || "–"}</div></div>
+      <div class="kpi"><div class="l">Mensalidade atual</div><div class="v">${brl(vigente(e))}</div><div class="s">${anterior(e) != null ? `anterior: ${brl(anterior(e))} · ` : ""}Grupo ${e.grupo || "–"}</div></div>
       ${tem("mensalidades") ? `<div class="kpi"><div class="l">Em atraso</div><div class="v" style="${atr.length ? "color:var(--bad)" : ""}">${brl(somaMes(atr))}</div><div class="s">${atr.map(m => compLabel(m.competencia)).join(", ") || "Em dia"}</div></div>` : ""}
       ${tem("tarefas") ? `<div class="kpi"><div class="l">Tarefas abertas</div><div class="v">${tar.filter(t => t.status !== "concluida").length}</div><div class="s">${tar.filter(t => t.origem === "escola" && t.status !== "concluida").length} solicitação(ões) da escola</div></div>` : ""}
       ${tem("prestacoes") ? `<div class="kpi"><div class="l">Prestações ${ano}</div><div class="v">${prest.filter(p => p.status === "Entregue").length}/${prest.filter(p => p.status !== "Não tem").length}</div><div class="s">entregues</div></div>` : ""}
@@ -525,7 +584,9 @@ async function fResumo(fb, e, again){
 async function fDados(fb, e, again){
   fb.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between"><h3>Cadastro</h3>${edita("escolas") ? `<button class="btn sm" id="ed">Editar</button>` : ""}</div>
     <table class="summary" style="width:100%">${[["Nome", e.nome], ["CNPJ", e.cnpj], ["CCM", e.ccm], ["ID interno", e.codigo], ["DRE", e.dre], ["E-mail", e.email], ["Telefone", e.telefone],
-      ["Procuração até", fmtDate(e.procuracao_validade)], ["Cartório (RCPJ)", ST.cartorio[e.cartorio]?.label], ["Grupo", e.grupo], [`Mensalidade vigente ${thisYear()}`, brl(vigente(e))], ["Outros nomes", (e.aliases || []).join("; ")]]
+      ["Procuração até", fmtDate(e.procuracao_validade)], ["Cartório (RCPJ)", ST.cartorio[e.cartorio]?.label], ["Grupo", e.grupo], ["Mensalidade anterior", anterior(e) != null ? brl(anterior(e)) : ""], ["Mensalidade atual", brl(vigente(e))],
+      ["Vigência do contrato", e.contrato_inicio || e.contrato_fim ? `${fmtDate(e.contrato_inicio) || "…"} a ${fmtDate(e.contrato_fim) || "indeterminado"}` : ""], ["Situação", e.situacao === "ativa" ? "Ativa" : "Ex-cliente"],
+      ["Responsáveis FAG", (e.responsaveis || []).join(", ")], ["Nome conforme Estatuto", e.nome_estatuto], ["Outros nomes", (e.aliases || []).join("; ")]]
       .map(([l, v]) => `<tr><td class="muted" style="width:180px;padding:5px 0">${l}</td><td>${esc(v || "–")}</td></tr>`).join("")}</table></div>
     ${tem("acessos") ? `<div class="card"><h3>Acessos (SIG / Senha Web)</h3><p class="small muted">${edita("acessos") ? "Você pode ver e alterar." : "Você pode ver."} Cada consulta fica registrada.</p>
       <div id="acc"><button class="btn sm sec" id="verAcc">Mostrar acessos</button></div></div>` : ""}`;
@@ -666,7 +727,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261209g");
+const ctrMod = () => import("./contrato.js?v=20261210a");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");
@@ -1043,7 +1104,7 @@ async function pgMensalidades(c, ano){
 function gerarMensalidades(anoAtual, done){
   const md = modal(`<h2>Gerar mensalidades</h2><p class="small muted">Cria os 12 meses de cada escola ativa. Mensalidades que já existem não são alteradas.</p>
     <div class="grid2"><div class="field"><label class="f">Ano</label><input class="in" id="ga" type="number" value="${S.cfg.ano}"></div>
-    <div class="field"><label class="f">Valor de quem não teve proposta aprovada</label><select class="in" id="gv"><option value="base">Base do contrato do ano</option><option value="vig">Mensalidade vigente da escola</option><option value="nao">Não gerar</option></select></div></div>
+    <div class="field"><label class="f">Valor de quem não teve proposta aprovada</label><select class="in" id="gv"><option value="base">Base do contrato do ano</option><option value="vig">Mensalidade atual do cadastro da escola</option><option value="nao">Não gerar</option></select></div></div>
     <div class="notice info small">Quem teve a proposta <b>aprovada</b> entra com base + pacote, já marcando ATA / Escaneamento / Guia.</div>
     <div style="display:flex;gap:8px"><button class="btn" id="ok">Gerar</button><button class="btn sec" id="cx">Cancelar</button></div><div class="err" id="er"></div>`);
   md.q("#cx").onclick = md.close;
@@ -1054,10 +1115,10 @@ function gerarMensalidades(anoAtual, done){
     for (const e of S.escolas.filter(x => x.situacao === "ativa")){
       const ct = cs[e.id]; let valor, ata = false, es = false, guia = false;
       if (ct?.proposta_status === "aprovada"){ valor = r2(+ct.honorario + (+ct.pacotes || 0)); ata = ct.ata; es = e.grupo === "B" && ct.scan; guia = ct.guia; }
-      else if (modo === "base" && ct?.honorario) valor = +ct.honorario; else if (modo === "vig" && vigente(e)) valor = vigente(e); else continue;
-      for (let m = 1; m <= 12; m++) novos.push({ escola_id: e.id, competencia: `${ano}-${String(m).padStart(2, "0")}-01`, valor, ata, esc: es, guia, status: "a_receber", responsaveis: e.responsaveis || [] });
+      else if (modo === "base" && ct?.honorario) valor = +ct.honorario; else if (modo === "vig" && (+e.honorario_ano === ano ? e.honorario : vigente(e))) valor = +e.honorario_ano === ano ? +e.honorario : vigente(e); else continue;
+      for (let m = 1; m <= 12; m++) if (naVigencia(e, `${ano}-${String(m).padStart(2, "0")}-01`)) novos.push({ escola_id: e.id, competencia: `${ano}-${String(m).padStart(2, "0")}-01`, valor, ata, esc: es, guia, status: "a_receber", responsaveis: e.responsaveis || [] });
     }
-    try { const r = await S.api.upsert("mensalidades", novos, "escola_id,competencia", { ignoreDuplicates: true }); md.close(); toast(`${novos.length / 12} escolas × 12 meses processadas`); done(); }
+    try { const r = await S.api.upsert("mensalidades", novos, "escola_id,competencia", { ignoreDuplicates: true }); md.close(); toast(`${new Set(novos.map(x => x.escola_id)).size} escolas · ${novos.length} meses processados (respeitando a vigência do contrato)`); done(); }
     catch (err){ md.q("#er").textContent = err.message; }
   };
 }

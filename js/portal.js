@@ -1,7 +1,7 @@
 // ===================== Portal da escola (acesso só pela chave) =====================
-import { getApi } from "./api.js?v=20261210c";
-import * as ATA from "./ata.js?v=20261210c";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261210c";
+import { getApi } from "./api.js?v=20261210d";
+import * as ATA from "./ata.js?v=20261210d";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtCpf, fmtRg, fmtRgDigitando, cpfOk, onlyDig, emailOk, normKey, fmtKey, toast, compLabel, ST, chip, VERBAS } from "./util.js?v=20261210d";
 
 const P = { api: null, key: null, d: null, tab: "renovacao", sel: { ata: false, scan: false, guia: false }, staff: null };
 const SERV = {
@@ -104,7 +104,7 @@ async function baixarTodos(lista, nomeZip){
   if (P.api.demo) return toast("Na demonstração não há arquivo de verdade.");
   try {
     toast("Juntando os documentos…");
-    const { zipar, salvarBlob } = await import("./contrato.js?v=20261210c");
+    const { zipar, salvarBlob } = await import("./contrato.js?v=20261210d");
     const arqs = await Promise.all(lista.map(async x => { const r = await P.api.fn("portal-arquivos", { acao: "baixar", chave: P.key, path: x.path }); const f = await fetch(r.url); if (!f.ok) throw new Error("não foi possível baixar " + x.nome); return { nome: x.nome, blob: await f.blob() }; }));
     salvarBlob(await zipar(arqs), nomeZip.replace(/[\\/:*?"<>|]+/g, " ") + ".zip"); toast(`${arqs.length} documentos baixados`);
   } catch (e){ toast(msgErro(e)); }

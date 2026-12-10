@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261210c";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210c";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210c";
-import { abrirImportador } from "./importador.js?v=20261210c";
-import * as ATA from "./ata.js?v=20261210c";
+import { getApi } from "./api.js?v=20261210d";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210d";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210d";
+import { abrirImportador } from "./importador.js?v=20261210d";
+import * as ATA from "./ata.js?v=20261210d";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -549,7 +549,7 @@ async function fichaEscola(id, tab = "resumo"){
   const bg = document.createElement("div"); bg.className = "drawer-bg"; const d = document.createElement("div"); d.className = "drawer";
   document.body.append(bg, d); const close = () => { bg.remove(); d.remove(); }; bg.onclick = close;
   const tabs = [["resumo","Resumo"],["dados","Dados e acessos"],tem("contratos") && ["contratos","Contratos"],tem("mensalidades") && ["mensalidades","Mensalidades"],
-    tem("prestacoes") && ["prestacoes","Prestações"],(tem("contabil") || tem("atas")) && ["contabil","Contábil e ATA"],tem("tarefas") && ["tarefas","Tarefas"],(tem("escolas") || tem("contabil") || tem("atas")) && ["arquivos","Arquivos"]].filter(Boolean);
+    tem("prestacoes") && ["prestacoes","Prestações"],tem("contabil") && ["contabil","Contábil"],tem("tarefas") && ["tarefas","Tarefas"],(tem("escolas") || tem("contabil") || tem("atas")) && ["arquivos","Arquivos"]].filter(Boolean);
   d.innerHTML = `<div class="drawer-h"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h2 style="margin:0">${esc(e.nome)}</h2>
       <div class="small muted">CNPJ ${esc(e.cnpj || "–")} · ID ${esc(e.codigo || "–")} · DRE ${esc(e.dre || "–")} · ${chip(ST.grupo, e.grupo, { cls: "mini" })} ${e.situacao !== "ativa" ? '<span class="tag">Ex-cliente</span>' : ""}</div></div>
       <button class="btn sec sm" id="fx">✕</button></div>
@@ -714,16 +714,14 @@ async function fPrest(fb, e){
     columns: [{ key: "_ref", label: "Referência", type: "text", width: 150 }, ...colsPrest(p, E)], onEdit: salvarPrest, afterRender: p === "PDDE" ? pddeMini : undefined });
 }
 async function fContabil(fb, e, again){
-  const [bs, as] = await Promise.all([tem("contabil") ? S.api.select("balancetes", { eq: { escola_id: e.id }, order: ["ano", "desc"] }) : [], tem("atas") ? S.api.select("atas", { eq: { escola_id: e.id }, order: ["ano", "desc"] }) : []]);
+  // as ATAs (Bienal e Vacância) têm menus próprios; aqui fica só o contábil
+  const bs = await S.api.select("balancetes", { eq: { escola_id: e.id }, order: ["ano", "desc"] });
   fb.innerHTML = (podeAnexar() ? `<div style="margin-bottom:10px"><button class="btn sm sec" id="anx">📎 Anexar arquivo (balancete, recibo…)</button></div>` : "")
-    + (tem("contabil") ? `<h3 style="margin:6px 0">Balancetes e obrigações</h3>${bs.length ? `<div id="fBal"></div>` : `<div class="card muted">Sem balancetes.</div>`}` : "")
-    + (tem("atas") ? `<h3 style="margin:16px 0 6px">ATA Bienal</h3>${as.length ? `<div id="fAta"></div>` : `<div class="card muted">Sem registros de ATA.</div>`}` : "");
+    + `<h3 style="margin:6px 0">Balancetes e obrigações</h3>${bs.length ? `<div id="fBal"></div>` : `<div class="card muted">Sem balancetes.</div>`}`;
   fb.querySelector("#anx")?.addEventListener("click", () => anexarArquivo(e.id, {}, () => toast("Arquivo salvo na aba Arquivos")));
   const ano = { key: "ano", label: "Ano", type: "num", width: 60 };
   if (bs.length) new Board(fb.querySelector("#fBal"), { semFerramentas: true, id: "ficha_bal", rows: bs, columns: [ano, ...colsBal(edita("contabil"))],
     onEdit: (r, k, v) => S.api.update("balancetes", { id: r.id }, { [k]: v }) });
-  if (as.length) new Board(fb.querySelector("#fAta"), { semFerramentas: true, id: "ficha_ata", rows: as, columns: [ano, ...colsAta(edita("atas"))],
-    onEdit: (r, k, v) => S.api.update("atas", { id: r.id }, { [k]: v }) });
 }
 async function fTarefas(fb, e, again){
   const ts = await S.api.select("tarefas", { eq: { escola_id: e.id }, order: ["criado_em", "desc"] });
@@ -735,7 +733,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261210c");
+const ctrMod = () => import("./contrato.js?v=20261210d");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");

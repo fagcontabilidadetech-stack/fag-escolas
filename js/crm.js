@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261210a";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210a";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210a";
-import { abrirImportador } from "./importador.js?v=20261210a";
-import * as ATA from "./ata.js?v=20261210a";
+import { getApi } from "./api.js?v=20261210b";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210b";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210b";
+import { abrirImportador } from "./importador.js?v=20261210b";
+import * as ATA from "./ata.js?v=20261210b";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -116,6 +116,10 @@ async function boot(){
   const [cfg, escolas, perfis] = await Promise.all([S.api.select("config", { eq: { chave: "campanha" } }), S.api.select("escolas", { order: ["nome"] }), S.api.select("perfis").catch(() => [])]);
   S.cfg = cfg[0]?.valor || { ano: 2027, valorGuia: 6, vigencia: "", aberto: true };
   await carregarTravas();
+  // colunas que o gestor escolheu para todos, em cada quadro
+  try { const cp = await S.api.select("config", { eq: { chave: "colunas_padrao" } }); Board.padroes = cp[0]?.valor || {}; } catch { Board.padroes = {}; }
+  Board.salvarPadrao = isMaster() ? async (id, ocultas) => { const cp = await S.api.select("config", { eq: { chave: "colunas_padrao" } }); const v = { ...(cp[0]?.valor || {}), [id]: ocultas };
+    await S.api.upsert("config", [{ chave: "colunas_padrao", valor: v }], "chave"); audit("colunas_padrao", "config", null, { quadro: id, ocultas }); } : null;
   setEscolas(escolas);
   await carregarVigentes();
   S.perfis = perfis;
@@ -365,9 +369,9 @@ async function pgEscolas(c){
       { key: "dre", label: "DRE", type: "text", width: 60, editable: E },
       { key: "grupo", label: "Grupo", type: "status", dict: ST.grupo, width: 80, editable: E, battery: true },
       { key: "situacao", label: "Situação", type: "status", dict: { ativa: { label: "Ativa", color: "#63b231" }, "ex-cliente": { label: "Ex-cliente", color: "#a9a9a9" } }, width: 100, editable: E, battery: false },
-      { key: "_ant", label: "Mensalidade anterior", type: "custom", width: 120, fget: e => anterior(e) ?? "", render: e => anterior(e) != null ? brl(anterior(e)) : `<span class="muted small">–</span>` },
-      { key: "_vig", label: "Mensalidade atual", type: "custom", width: 120, fget: e => vigente(e) ?? "", render: e => vigente(e) != null ? brl(vigente(e)) : `<span class="muted small">–</span>` },
-      { key: "_vigc", label: "Vigência do contrato", type: "custom", width: 150, fget: e => [e.contrato_inicio, e.contrato_fim].filter(Boolean).join(" a "), render: e => e.contrato_inicio || e.contrato_fim ? `<span class="small">${fmtDate(e.contrato_inicio) || "…"} a ${fmtDate(e.contrato_fim) || "indeterminado"}</span>` : `<span class="muted small">–</span>` },
+      { key: "_ant", label: "Mensalidade anterior", type: "custom", travavel: true, trava: "honorario_anterior", width: 120, fget: e => anterior(e) ?? "", render: e => anterior(e) != null ? brl(anterior(e)) : `<span class="muted small">–</span>` },
+      { key: "_vig", label: "Mensalidade atual", type: "custom", travavel: true, trava: "honorario", width: 120, fget: e => vigente(e) ?? "", render: e => vigente(e) != null ? brl(vigente(e)) : `<span class="muted small">–</span>` },
+      { key: "_vigc", label: "Vigência do contrato", type: "custom", travavel: true, trava: "contrato_inicio", width: 150, fget: e => [e.contrato_inicio, e.contrato_fim].filter(Boolean).join(" a "), render: e => e.contrato_inicio || e.contrato_fim ? `<span class="small">${fmtDate(e.contrato_inicio) || "…"} a ${fmtDate(e.contrato_fim) || "indeterminado"}</span>` : `<span class="muted small">–</span>` },
       { key: "responsaveis", label: "Responsáveis", type: "people", width: 120, editable: E },
       ...(tem("acessos") ? [
         { key: "sig_login", label: "SIG – login", type: "custom", width: 150, travavel: true, fget: e => acc[e.id]?.sig_login || "", render: e => acc[e.id]?.sig_login ? `<span class="mono">${esc(acc[e.id].sig_login)}</span> <button class="btn ghost sm" data-cpl="${e.id}" title="Copiar login">⧉</button>` : `<span class="muted small">–</span>` },
@@ -455,7 +459,8 @@ async function copiarLink(e){
 function editarEscola(e, done){
   const n = !e; e = e || { situacao: "ativa", grupo: "A", responsaveis: [] };
   const tv = k => !n && travado(k);
-  const f = (k, l, t = "text") => `<div class="field"><label class="f">${l}${tv(k) ? LBL_TRAVA : ""}</label><input class="in" data-k="${k}" type="${t}" value="${esc(e[k] ?? "")}" ${t === "number" ? 'step="0.01"' : ""} ${tv(k) ? 'disabled title="Coluna travada pelo gestor"' : ""}></div>`;
+  const val = k => k === "honorario" && !n ? (vigente(e) ?? "") : (e[k] ?? "");
+  const f = (k, l, t = "text") => `<div class="field"><label class="f">${l}${tv(k) ? LBL_TRAVA : ""}</label><input class="in" data-k="${k}" type="${t}" value="${esc(val(k))}" ${t === "number" ? 'step="0.01"' : ""} ${tv(k) ? 'disabled title="Coluna travada pelo gestor"' : ""}></div>`;
   const m = modal(`<h2>${n ? "Nova escola" : "Editar dados"}</h2>
     ${f("nome", "Nome")}<div class="grid3">${f("cnpj", "CNPJ")}${f("codigo", "ID interno")}${f("dre", "DRE")}</div>
     <div class="grid3">${f("ccm", "CCM")}${f("telefone", "Telefone")}${f("procuracao_validade", "Validade da procuração", "date")}</div>
@@ -727,7 +732,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261210a");
+const ctrMod = () => import("./contrato.js?v=20261210b");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");

@@ -1,5 +1,5 @@
 // ===================== quadro estilo monday (grupos, status coloridos, edição na célula) =====================
-import { esc, brl, fmtDate, chip, toast, $$ } from "./util.js?v=20261210a";
+import { esc, brl, fmtDate, chip, toast, $$ } from "./util.js?v=20261210b";
 
 const GROUP_COLORS = ["#3560b5","#ef3a20","#63b231","#fabb17","#f46e16","#66c8f0","#9d50dd","#f89fa1","#037f4c","#22305e","#ff5ac4","#7f5347"];
 let popEl = null;
@@ -37,15 +37,44 @@ document.addEventListener("touchstart", e => { const i = e.target.closest?.(".ba
 addEventListener("scroll", esconderTip, true);
 
 export class Board {
+  // padrões de colunas definidos pelo gestor para todos ({ idDoQuadro: [colunas ocultas] }) e como salvá-los — preenchidos pelo CRM
+  static padroes = {};
+  static salvarPadrao = null;
   constructor(el, opts){
     this.el = el; this.o = { rowKey: "id", collapsed: new Set(), ...opts }; this.q = ""; this.sel = new Set(); this._ultimo = null;
     this.selOn = opts.selecionavel ?? !opts.semFerramentas;
     this.fkey = "fag_filtros_" + (opts.id || location.hash.replace(/\W/g, "") || "q") + "_" + opts.columns.map(c => c.key).join(".");
     try { const f = opts.semFerramentas ? {} : JSON.parse(localStorage.getItem(this.fkey)) || {}; this.rules = f.rules || []; this.modo = f.modo || "e"; } catch { this.rules = []; this.modo = "e"; }
+    this.ckey = "fag_cols_" + String(opts.id || location.hash.replace(/\W/g, "") || "q").replace(/\d{4}$/, "");
+    this.idCols = String(opts.id || location.hash.replace(/\W/g, "") || "q").replace(/\d{4}$/, "");
+    try { const u = JSON.parse(localStorage.getItem(this.ckey)); this.ocultas = new Set(Array.isArray(u) ? u : Board.padroes[this.idCols] || []); } catch { this.ocultas = new Set(Board.padroes[this.idCols] || []); }
     if (opts.lembrarGrupos){ try { const g = JSON.parse(localStorage.getItem(this.fkey + "_grp")); if (g) this.o.collapsed = new Set(g); } catch {} }
     this.render();
   }
-  travada(c){ return !!this.o.travas?.has(c.key); }
+  travada(c){ return !!this.o.travas?.has(c.trava || c.key); }
+  visivel(c){ return c.type === "name" || !this.ocultas.has(c.key); }
+  abrirColunas(btn){
+    const ocultaveis = this.o.columns.filter(c => c.type !== "name" && c.label);
+    const pop = popover(btn, ""); pop.classList.add("pop-filtro");
+    const draw = () => {
+      const pessoal = localStorage.getItem(this.ckey) != null, temPadrao = (Board.padroes[this.idCols] || []).length > 0;
+      pop.innerHTML = `<div class="f-box" style="min-width:260px;max-width:340px"><b>Colunas deste quadro</b>
+        <p class="small muted" style="margin:4px 0 8px">${pessoal ? "Você está usando a sua escolha." : temPadrao ? "Você está usando o padrão definido pelo gestor." : "Todas as colunas aparecem."}</p>
+        <div style="max-height:50vh;overflow:auto;display:grid;gap:4px">${ocultaveis.map(c => `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-col="${esc(c.key)}" ${this.ocultas.has(c.key) ? "" : "checked"}> ${esc(c.label)}</label>`).join("")}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><button class="btn sm sec" id="cTodas">Mostrar todas</button>${pessoal ? `<button class="btn sm sec" id="cPad">Voltar ao padrão</button>` : ""}
+          ${Board.salvarPadrao ? `<button class="btn sm" id="cTodos" title="Vale para quem não escolheu as próprias colunas">Aplicar para todos</button>` : ""}</div></div>`;
+      const salvar = () => { try { localStorage.setItem(this.ckey, JSON.stringify([...this.ocultas])); } catch {} this.render(); draw(); };
+      pop.querySelectorAll("[data-col]").forEach(cb => cb.onchange = () => { cb.checked ? this.ocultas.delete(cb.dataset.col) : this.ocultas.add(cb.dataset.col); salvar(); });
+      pop.querySelector("#cTodas").onclick = () => { this.ocultas.clear(); salvar(); };
+      pop.querySelector("#cPad")?.addEventListener("click", () => { try { localStorage.removeItem(this.ckey); } catch {} this.ocultas = new Set(Board.padroes[this.idCols] || []); this.render(); draw(); });
+      pop.querySelector("#cTodos")?.addEventListener("click", async () => {
+        if (!confirm("Aplicar esta escolha de colunas como padrão para toda a equipe neste quadro?")) return;
+        try { await Board.salvarPadrao(this.idCols, [...this.ocultas]); Board.padroes[this.idCols] = [...this.ocultas]; try { localStorage.removeItem(this.ckey); } catch {} toast("Padrão de colunas salvo para todos"); draw(); }
+        catch (err){ toast("Não foi possível salvar: " + err.message); } });
+    };
+    draw();
+    const r = btn.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left)) + "px"; pop.style.top = (r.bottom + 6) + "px";
+  }
   saveF(){ try { localStorage.setItem(this.fkey, JSON.stringify({ rules: this.rules, modo: this.modo })); } catch {} }
   fcols(){ return this.o.columns.filter(c => c.type !== "custom" || c.fget).map((c, i) => ({ ...c, _i: this.o.columns.indexOf(c) })); }
   fval(c, r){ return c.fget ? c.fget(r) : (c.get ? c.get(r) : r[c.key]); }
@@ -215,11 +244,12 @@ export class Board {
     return keys.map(k => ({ key: k, label: groupLabel ? groupLabel(k) : k, rows: m.get(k) }));
   }
   render(){
-    const o = this.o; const cols = o.columns; const gs = this.groups();
+    const o = this.o; const cols = o.columns.filter(c => this.visivel(c)); const gs = this.groups(); const idx = c => o.columns.indexOf(c);
+    const rolagem = [...this.el.querySelectorAll(".bd-wrap")].map(w => [w.scrollTop, w.scrollLeft]);
     if (this.el.querySelector(".bd-search")) this._focus = document.activeElement?.classList.contains("bd-search");
     const nf = (this.rules || []).filter(x => x.op).length; const tot = gs.reduce((a, g) => a + g.rows.length, 0);
     const head = o.semFerramentas ? "" : `<div class="bd-tools">${o.toolbar || ""}<input class="in bd-search" placeholder="Buscar…" value="${esc(this.q)}" style="max-width:240px">
-      <button class="btn sm ${nf ? "" : "sec"} bd-fbtn">⚲ Filtrar${nf ? ` (${nf})` : ""}</button>${nf ? `<button class="btn sm ghost bd-fclr">Limpar filtros</button><span class="small muted">${tot} de ${(o.rows || []).length}</span>` : ""}</div>`;
+      <button class="btn sm ${nf ? "" : "sec"} bd-fbtn">⚲ Filtrar${nf ? ` (${nf})` : ""}</button><button class="btn sm sec bd-cbtn" title="Escolher as colunas que aparecem">▦ Colunas${this.ocultas.size ? ` (${this.o.columns.filter(c => this.visivel(c)).length})` : ""}</button>${nf ? `<button class="btn sm ghost bd-fclr">Limpar filtros</button><span class="small muted">${tot} de ${(o.rows || []).length}</span>` : ""}</div>`;
     const tables = gs.map((g, gi) => {
       const color = o.groupColor ? o.groupColor(g.key, gi) : GROUP_COLORS[gi % GROUP_COLORS.length];
       const col = o.collapsed.has(String(g.key));
@@ -233,13 +263,15 @@ export class Board {
       const thSel = sk ? `<th class="sel"><input type="checkbox" data-sall="${gi}" title="Selecionar todos deste grupo" ${g.rows.length && nSel === g.rows.length ? "checked" : ""} ${nSel && nSel < g.rows.length ? "data-meio" : ""}></th>` : "";
       return `<div class="bd-group" style="--gc:${color}">
         ${g.label != null ? `<div class="bd-gh" data-g="${esc(g.key)}"><span class="arr">${col ? "▸" : "▾"}</span> <b>${esc(g.label)}</b> <span class="muted small">${g.rows.length} ${g.rows.length === 1 ? "item" : "itens"}</span></div>` : ""}
-        ${col ? "" : `<div class="bd-wrap"><table class="bd"><thead><tr>${thSel}${cols.map(c => `<th style="${c.width ? `width:${c.width}px;min-width:${c.width}px` : ""}" class="${["money","num"].includes(c.type) ? "n" : ""} ${this.travada(c) ? "trv" : ""}">${esc(c.label)}${(c.editable || c.travavel) && this.o.travas ? ` <button class="lk" data-lk="${esc(c.key)}" title="${this.travada(c) ? "Coluna travada – clique para destravar" : "Travar coluna"}" ${this.o.podeTravar ? "" : "disabled"}>${this.travada(c) ? "🔒" : "🔓"}</button>` : ""}</th>`).join("")}</tr></thead>
-        <tbody>${g.rows.map(r => `<tr data-k="${esc(r[o.rowKey])}" class="${sk && this.sel.has(this.chave(r)) ? "on" : ""}">${sk ? `<td class="sel"><input type="checkbox" data-sk="${esc(r[o.rowKey])}" ${this.sel.has(this.chave(r)) ? "checked" : ""}></td>` : ""}${cols.map((c, ci) => `<td data-c="${ci}" class="${["money","num"].includes(c.type) ? "n" : ""} ${["status","check","people","date"].includes(c.type) ? "c" : ""} ${c.editable ? "ed" : ""}">${this.cell(r, c)}</td>`).join("")}</tr>`).join("")
+        ${col ? "" : `<div class="bd-wrap"><table class="bd"><thead><tr>${thSel}${cols.map(c => `<th style="${c.width ? `width:${c.width}px;min-width:${c.width}px` : ""}" class="${["money","num"].includes(c.type) ? "n" : ""} ${this.travada(c) ? "trv" : ""}">${esc(c.label)}${(c.editable || c.travavel) && this.o.travas ? ` <button class="lk" data-lk="${esc(c.trava || c.key)}" title="${this.travada(c) ? "Coluna travada – clique para destravar" : "Travar coluna"}" ${this.o.podeTravar ? "" : "disabled"}>${this.travada(c) ? "🔒" : "🔓"}</button>` : ""}</th>`).join("")}</tr></thead>
+        <tbody>${g.rows.map(r => `<tr data-k="${esc(r[o.rowKey])}" class="${sk && this.sel.has(this.chave(r)) ? "on" : ""}">${sk ? `<td class="sel"><input type="checkbox" data-sk="${esc(r[o.rowKey])}" ${this.sel.has(this.chave(r)) ? "checked" : ""}></td>` : ""}${cols.map(c => `<td data-c="${idx(c)}" class="${["money","num"].includes(c.type) ? "n" : ""} ${["status","check","people","date"].includes(c.type) ? "c" : ""} ${c.editable ? "ed" : ""}">${this.cell(r, c)}</td>`).join("")}</tr>`).join("")
           || `<tr><td colspan="${cols.length + (sk ? 1 : 0)}" class="muted small">Nada por aqui.</td></tr>`}</tbody>
         ${g.rows.length && o.summary !== false ? `<tfoot><tr>${sk ? "<td></td>" : ""}${sums}</tr></tfoot>` : ""}</table></div>`}
       </div>`;
     }).join("");
     this.el.innerHTML = head + (tables || `<div class="card muted">${o.emptyText || "Nenhum registro."}</div>`);
+    [...this.el.querySelectorAll(".bd-wrap")].forEach((w, i) => { if (rolagem[i]){ w.scrollTop = rolagem[i][0]; w.scrollLeft = rolagem[i][1]; } });
+    this.el.querySelector(".bd-cbtn")?.addEventListener("click", e => { e.stopPropagation(); this.abrirColunas(e.currentTarget); });
     const s = this.el.querySelector(".bd-search");
     if (s) this.el.querySelector(".bd-fbtn").onclick = e => { e.stopPropagation(); this.abrirFiltro(e.currentTarget); };
     this.el.querySelector(".bd-fclr")?.addEventListener("click", () => { this.rules = []; this.saveF(); this.render(); });

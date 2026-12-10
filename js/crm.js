@@ -1,13 +1,16 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261210b";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210b";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210b";
-import { abrirImportador } from "./importador.js?v=20261210b";
-import * as ATA from "./ata.js?v=20261210b";
+import { getApi } from "./api.js?v=20261210c";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210c";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210c";
+import { abrirImportador } from "./importador.js?v=20261210c";
+import * as ATA from "./ata.js?v=20261210c";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
-const perm = m => S.me?.permissoes?.[m] || ((S.me?.modulos || []).includes(m) ? "editar" : null);
+// abas que ganharam permissão própria herdam a do módulo de onde saíram, se ainda não foram definidas
+const HERDA = { vacancia: "atas", pendencias: "tarefas", duvidas: "tarefas" };
+const perm = m => { const p = S.me?.permissoes || {}; if (m in p) return p[m] || null; if (HERDA[m] && HERDA[m] in p) return p[HERDA[m]] || null;
+  return (S.me?.modulos || []).includes(HERDA[m] || m) ? "editar" : null; };
 const tem = m => isMaster() || ["ver", "editar"].includes(perm(m));      // pode ver
 const edita = m => isMaster() || perm(m) === "editar";                   // pode alterar
 const PAPEIS = { master: "Gestor geral", lider: "Líder", assistente: "Assistente", colaborador: "Colaborador", gestor: "Líder" };
@@ -177,10 +180,10 @@ const PAGES = [
   ["prestacoes", "Prestações", "#f46e16", "✓", "prestacoes"],
   ["contabil", "Contábil", "#66c8f0", "Σ", "contabil"],
   ["atas", "ATA Bienal", "#9d50dd", "✎", "atas"],
-  ["vacancia", "ATA Vacância", "#c2185b", "⊘", "atas"],
-  ["pendencias", "Pendências APM", "#f46e16", "✉", "tarefas"],
+  ["vacancia", "ATA Vacância", "#c2185b", "⊘", "vacancia"],
+  ["pendencias", "Pendências APM", "#f46e16", "✉", "pendencias"],
   ["tarefas", "Tarefas internas", "#ef3a20", "☰", "tarefas"],
-  ["duvidas", "Dúvidas (FAQ)", "#66c8f0", "?", "tarefas"],
+  ["duvidas", "Dúvidas (FAQ)", "#66c8f0", "?", "duvidas"],
   ["diretoria", "Painel diretoria", "#22305e", "▤", "diretoria"],
   ["automacoes", "Automações", "#9d50dd", "⟳", "_master"],
   ["avisos", "Avisos", "#fabb17", "!", "_master"],
@@ -201,14 +204,14 @@ const N = { novas: [], pend: [], vistas: new Set(), desde: "", timer: null };
 const normNome = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 const ehMeu = t => (t.responsaveis || []).some(n => { const a = normNome(n), b = normNome(S.me?.nome); return a && (a === b || b.startsWith(a + " ")); });
 function sinoHTML(){
-  if (!S.me || !tem("tarefas")) return "";
+  if (!S.me || !(tem("tarefas") || tem("pendencias"))) return "";
   const n = N.novas.length, p = N.pend.length;
   return `<button class="sino ${n ? "tem" : ""}" data-sino="novas" title="Tarefas novas para você">🔔${n ? `<b>${n}</b>` : ""}</button>
     <button class="sino" data-sino="pend" title="Suas tarefas sem concluir">📋${p ? `<b class="p">${p}</b>` : ""}</button>`;
 }
 function pintarSino(){ $$(".pg-h").forEach(h => { h.querySelectorAll("[data-sino]").forEach(b => b.remove()); h.insertAdjacentHTML("beforeend", sinoHTML()); }); }
 async function carregarNotificacoes(){
-  if (!S.me || !tem("tarefas")) return;
+  if (!S.me || !(tem("tarefas") || tem("pendencias"))) return;
   const [ts, vs, cf] = await Promise.all([
     S.api.select("tarefas").catch(() => []),
     S.api.select("tarefa_vistas", { eq: { usuario: S.me.id } }).catch(() => []),
@@ -261,7 +264,7 @@ function avisarNovas(){
   }
 }
 function iniciarNotificacoes(){
-  if (!tem("tarefas")) return;
+  if (!(tem("tarefas") || tem("pendencias"))) return;
   carregarNotificacoes();
   clearInterval(N.timer); N.timer = setInterval(carregarNotificacoes, 60000);   // confere a cada minuto
 }
@@ -269,7 +272,7 @@ document.addEventListener("click", e => { const b = e.target.closest("[data-sino
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.me) carregarNotificacoes(); });
 
 async function atualizarBadges(){
-  if (!tem("tarefas")) return;
+  if (!tem("pendencias")) return;
   const t = await S.api.select("tarefas", { eq: { origem: "escola", status: "a_fazer" } }).catch(() => []);
   const b = $("#bdg-pendencias"); if (b){ b.textContent = t.length; b.classList.toggle("hidden", !t.length); }
 }
@@ -732,7 +735,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261210b");
+const ctrMod = () => import("./contrato.js?v=20261210c");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");
@@ -1399,7 +1402,7 @@ async function ligarModelosAta(){
 
 /* =============== ATA DE VACÂNCIA: a FAG libera para a escola quando um cargo fica vago =============== */
 async function pgVacancia(c){
-  const E = edita("atas");
+  const E = edita("vacancia");
   const xs = (await S.api.select("ata_eleicoes", { eq: { tipo: "vacancia" } }).catch(() => [])).filter(x => S.esc[x.escola_id]);
   const rows = xs.map(x => { const e = S.esc[x.escola_id], d = x.dados || x.rascunho || {};
     return { id: x.id, _x: x, escola_id: x.escola_id, _nome: e.nome, cartorio: e.cartorio || null, status: x.status, criado_em: String(x.criado_em || "").slice(0, 10) || null,
@@ -1468,7 +1471,7 @@ function msgVac(e, x){
   return mensagemWhats(st === "aprovada" ? "ATA de Vacância aprovada" : st === "ajuste" ? "ATA de Vacância – ajuste" : "ATA de Vacância liberada", t, e.id);
 }
 async function analisarVac(x, done){
-  const e = S.esc[x.escola_id], d = x.dados || {}, m = edita("atas"), cart = e.cartorio || x.cartorio;
+  const e = S.esc[x.escola_id], d = x.dados || {}, m = edita("vacancia"), cart = e.cartorio || x.cartorio;
   const saidas = d.saidas || [], vagos = saidas.map(s => s.cargo), chk = x.checagens || {}, ea = d.endereco || {};
   const g = ATA.gestaoDe(d.data_assembleia);
   const linha = c => { const p = d.membros?.[c] || {}, cep = chk.cep?.[c];
@@ -1657,7 +1660,7 @@ let vistaTarefas = "tabela";
 const ehApm = t => !!t.escola_id && (t.visivel_escola || t.origem === "escola");
 const pgPendencias = c => pgTarefas(c, "apm");
 async function pgTarefas(c, modo = "int"){
-  const apm = modo === "apm", E = edita("tarefas"), self = () => pgTarefas(c, modo);
+  const apm = modo === "apm", E = edita(apm ? "pendencias" : "tarefas"), self = () => pgTarefas(c, modo);
   const ts = (await S.api.select("tarefas", { order: ["criado_em", "desc"] })).filter(t => apm ? ehApm(t) : !ehApm(t));
   const rows = ts.map(t => ({ ...t, _escola: t.escola_id ? escNome(t.escola_id) : "FAG / geral", _origem: t.origem === "escola" ? "Escola pediu" : "FAG pediu", _anx: (t.arquivos || []).length }));
   const chaveF = apm ? "fApm" : "f"; const f = pgTarefas[chaveF] ||= { origem: "", resp: "" };
@@ -1710,7 +1713,7 @@ async function abrirTarefa(t, done, modo){
   const apm = modo ? modo === "apm" : ehApm(t);
   t = { status: "a_fazer", responsaveis: [S.me.nome], visivel_escola: apm, ...t };
   const coms = nova ? [] : await S.api.select("comentarios", { eq: { tarefa_id: t.id }, order: ["criado_em"] }).catch(() => []);
-  const doEscola = t.origem === "escola";
+  const doEscola = t.origem === "escola", podeEd = edita(apm ? "pendencias" : "tarefas");
   const md = modal(`<h2>${apm ? (nova ? "Lançar pendência APM" : doEscola ? "Solicitação da escola" : "Pendência APM") : (nova ? "Nova tarefa interna" : "Tarefa interna")}</h2>
     ${doEscola ? `<div class="notice warn small">📩 Enviada pela escola pelo portal em ${fmtDate(t.criado_em)}.</div>` : ""}
     ${apm && !doEscola ? `<div class="notice info small">A escola vê esta pendência no portal (título, descrição, prazo, anexos e a conversa) e pode responder e anexar arquivos.</div>` : ""}
@@ -1729,11 +1732,11 @@ async function abrirTarefa(t, done, modo){
         <div class="pessoas" id="tr">${equipe.map(pill).join("")}${outros.filter(n => sel.has(n)).map(pill).join("")}</div>
         ${outros.some(n => !sel.has(n)) ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Outros nomes (vindos do monday)</summary><div class="pessoas" style="margin-top:6px">${outros.filter(n => !sel.has(n)).map(pill).join("")}</div></details>` : ""}</div>`; })()}
     ${(t.arquivos || []).length ? `<div class="field"><label class="f">Anexos</label>${linksAnexos(t.arquivos)}</div>` : ""}
-    ${edita("tarefas") ? `<div class="field"><label class="f">${(t.arquivos || []).length ? "Anexar mais arquivos" : "Anexar arquivos"}${apm ? " <span class='muted small'>(a escola consegue baixar)</span>" : ""}</label><input type="file" id="tf" class="in" multiple></div>` : ""}
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${edita("tarefas") ? `<button class="btn" id="ok">Salvar</button>` : `<span class="small muted">Você tem acesso só para ver.</span>`}<button class="btn sec" id="cx">Fechar</button>${apm && !nova && t.escola_id && !doEscola ? `<button class="btn sec" id="waP">💬 Mensagem para a escola</button>` : ""}${!nova && isMaster() ? `<span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>
+    ${podeEd ? `<div class="field"><label class="f">${(t.arquivos || []).length ? "Anexar mais arquivos" : "Anexar arquivos"}${apm ? " <span class='muted small'>(a escola consegue baixar)</span>" : ""}</label><input type="file" id="tf" class="in" multiple></div>` : ""}
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${podeEd ? `<button class="btn" id="ok">Salvar</button>` : `<span class="small muted">Você tem acesso só para ver.</span>`}<button class="btn sec" id="cx">Fechar</button>${apm && !nova && t.escola_id && !doEscola ? `<button class="btn sec" id="waP">💬 Mensagem para a escola</button>` : ""}${!nova && isMaster() ? `<span style="flex:1"></span><button class="btn bad sm" id="del">Excluir</button>` : ""}</div><div class="err" id="er"></div>
     ${!nova ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><h3>Conversa ${apm ? "<span class='small muted'>(a escola vê)</span>" : "<span class='small muted'>(interna)</span>"}</h3>
       <div class="thread">${coms.map(k => `<div class="msg ${k.autor_tipo}"><div class="h">${esc(k.autor_nome || (k.autor_tipo === "escola" ? "Escola" : "FAG"))} · ${fmtDate(k.criado_em)}</div>${esc(k.texto)}${linksAnexos(k.arquivos || [])}</div>`).join("") || "<span class='muted small'>Sem mensagens.</span>"}</div>
-      ${edita("tarefas") ? `<div style="display:flex;gap:6px;align-items:center"><input class="in" id="cm" placeholder="${apm ? "Responder à escola…" : "Escreva uma mensagem…"}"><label class="btn sec sm" style="white-space:nowrap;cursor:pointer" title="Anexar arquivos"><input type="file" id="cmf" multiple hidden><span id="cmfl">📎</span></label><button class="btn sm" id="cmOk">Enviar</button></div>` : ""}` : ""}`, { wide: true });
+      ${podeEd ? `<div style="display:flex;gap:6px;align-items:center"><input class="in" id="cm" placeholder="${apm ? "Responder à escola…" : "Escreva uma mensagem…"}"><label class="btn sec sm" style="white-space:nowrap;cursor:pointer" title="Anexar arquivos"><input type="file" id="cmf" multiple hidden><span id="cmfl">📎</span></label><button class="btn sm" id="cmOk">Enviar</button></div>` : ""}` : ""}`, { wide: true });
   md.q("#cx").onclick = md.close;
   md.querySelectorAll(".pessoas input").forEach(c => c.onchange = () => c.closest(".pess").classList.toggle("on", c.checked));
   md.querySelectorAll("[data-path]").forEach(a => { if (a.dataset.path) a.onclick = async ev => { ev.preventDefault(); window.open(await S.api.files.url(a.dataset.path), "_blank"); }; });
@@ -1944,7 +1947,7 @@ function editarAviso(a, done){
 
 /* =============== DÚVIDAS (FAQ do portal) =============== */
 async function pgDuvidas(c){
-  const E = edita("tarefas");
+  const E = edita("duvidas");
   const fs = (await S.api.select("faq").catch(() => [])).sort((a, b) => a.categoria.localeCompare(b.categoria) || a.ordem - b.ordem);
   const cats = [...new Set(fs.map(f => f.categoria))];
   c.innerHTML = header("Dúvidas (FAQ)", E ? `<button class="btn" id="btNovaF">+ Nova pergunta</button>` : "") +
@@ -2061,7 +2064,8 @@ async function pgDiretoria(c){
 }
 
 /* =============== EQUIPE (só gestor geral) =============== */
-const MODULOS = [["escolas","Escolas"],["acessos","Acessos SIG / Web"],["contratos","Renovação"],["mensalidades","Mensalidades"],["prestacoes","Prestações"],["contabil","Contábil"],["atas","ATA"],["tarefas","Tarefas"],["diretoria","Painel diretoria"]];
+// uma coluna por aba do menu (Automações, Avisos, Equipe e Configurações são só do gestor geral)
+const MODULOS = [["escolas","Escolas"],["acessos","Acessos SIG / Web"],["contratos","Renovação"],["mensalidades","Mensalidades"],["prestacoes","Prestações"],["contabil","Contábil"],["atas","ATA Bienal"],["vacancia","ATA Vacância"],["pendencias","Pendências APM"],["tarefas","Tarefas internas"],["duvidas","Dúvidas (FAQ)"],["diretoria","Painel diretoria"]];
 const PRESET = {
   lider: Object.fromEntries(MODULOS.filter(([k]) => k !== "diretoria").map(([k]) => [k, "editar"])),
   assistente: Object.fromEntries(MODULOS.filter(([k]) => k !== "diretoria").map(([k]) => [k, "editar"])),
@@ -2072,7 +2076,7 @@ async function pgEquipe(c){
   const NIV = [["", "—", "#e9e4d2"], ["ver", "Ver", "#66c8f0"], ["editar", "Editar", "#63b231"]];
   c.innerHTML = header("Equipe") + `<div class="notice info small">Cada pessoa cria o próprio acesso em <b>Primeiro acesso</b> (só e-mails @fagcontabilidade.com.br). Aqui você libera, escolhe o <b>papel</b> e personaliza o que cada um <b>vê</b> ou pode <b>editar</b> em cada módulo.
       Ao trocar o papel, as permissões voltam ao padrão dele (Líder e Assistente: editar tudo · Colaborador: só ver) e depois podem ser ajustadas uma a uma.
-      O valor do ano anterior e a aprovação de propostas continuam só com o gestor geral.</div>
+      O valor do ano anterior e a aprovação de propostas continuam só com o gestor geral. <b>Automações, Avisos, Equipe e Configurações</b> são sempre só do gestor geral.</div>
     <div class="card" style="padding:0;overflow:auto"><table class="bd"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Ativo</th>${MODULOS.map(([, l]) => `<th class="c">${l}</th>`).join("")}</tr></thead><tbody>
     ${ps.map(p => { const pm = p.permissoes || {}; const eu = p.id === S.me.id;
       return `<tr data-id="${p.id}"><td><input class="in cell-in" data-k="nome" value="${esc(p.nome)}"></td><td class="small">${esc(p.email)}</td>

@@ -1,9 +1,9 @@
 // ===================== CRM FAG Escolas =====================
-import { getApi } from "./api.js?v=20261210e";
-import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261210e";
-import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261210e";
-import { abrirImportador } from "./importador.js?v=20261210e";
-import * as ATA from "./ata.js?v=20261210e";
+import { getApi } from "./api.js?v=20261211a";
+import { $, $$, esc, r2, arred, brl, fmtDate, fmtKey, newKey, toast, modal, ST, chip, VERBAS, FORMAS, MESES, compLabel, today, onlyDig, fmtRg, fmtRgDigitando } from "./util.js?v=20261211a";
+import { Board, kanban, battery, popover, closePop } from "./board.js?v=20261211a";
+import { abrirImportador } from "./importador.js?v=20261211a";
+import * as ATA from "./ata.js?v=20261211a";
 
 const S = { api: null, me: null, cfg: null, escolas: [], esc: {}, team: [], page: "painel", cache: {} };
 const isMaster = () => S.me?.papel === "master";
@@ -733,7 +733,7 @@ async function fTarefas(fb, e, again){
 }
 
 /* =============== CONTRATO A PARTIR DO MODELO WORD =============== */
-const ctrMod = () => import("./contrato.js?v=20261210e");
+const ctrMod = () => import("./contrato.js?v=20261211a");
 async function infoModelo(){ return (await S.api.select("config", { eq: { chave: "modelo_contrato" } }).catch(() => []))[0]?.valor || null; }
 async function bufModelo(){
   const info = await infoModelo(); if (!info?.path) throw new Error("Nenhum modelo de contrato enviado. Envie em Configurações → Modelo do contrato.");

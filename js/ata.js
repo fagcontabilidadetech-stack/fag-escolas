@@ -236,7 +236,10 @@ export function dadosVacancia(d, { escola = {}, cartorio = "" } = {}){
     PANT_A: fem ? "a" : "o", PANT_SENHORA: fem ? "Senhora" : "Senhor", PANT_SRA: fem ? "Sra." : "Sr.", PANT_PELA: fem ? "pela" : "pelo",
     ELEITOS: eleitos, ELEITOS_ASS: pares(assEleitos),
     ASSINATURAS: pares([[up(pant.nome), "Presidente da Diretoria Executiva"], [up(d.SANT_NOME), "Secretário(a)"], ...assEleitos]),
-    COMPOSICAO: CS.map(c => ({ NOME: comp["C_" + c] })),
+    // negrito só para os membros novos (eleitos nesta assembleia): NOVO / NV_<cargo> / NV_CF<n>
+    COMPOSICAO: CS.map(c => ({ NOME: comp["C_" + c], NOVO: vagos.includes(c) })),
+    ...Object.fromEntries(CS.map(c => ["NV_" + c, vagos.includes(c)])),
+    ...Object.fromEntries(CS.slice(-5).map((c, i) => [`NV_CF${i + 1}`, vagos.includes(c)])),
     // linhas do Conselho Fiscal na composição da ata (CF1..CF5: cargo e nome)
     ...Object.fromEntries(CS.slice(-5).flatMap((c, i) => [[`CF${i + 1}_CARGO`, c === "PCF" ? "Presidente" : CARGO_ATA[c]], [`CF${i + 1}_NOME`, comp["C_" + c]]])),
     ...comp, ...pessoa("PANT", pant),
